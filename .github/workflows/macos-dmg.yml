@@ -8,14 +8,10 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: macos-dmg-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   dmg:
     name: Build universal DMG
-    runs-on: macos-14
+    runs-on: macos-latest
 
     steps:
       - name: Checkout
