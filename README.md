@@ -94,7 +94,7 @@ The suite currently covers grading computation and transmutation boundaries, the
 
 `npm test` enumerates its test files explicitly in `package.json`. **A new `*.test.ts` file is not picked up until it is added to that list** — a script that globs the directory would remove this foot-gun.
 
-CI runs `npm ci`, `npm run lint`, and `npm test` on every push to `main` and every pull request (`.github/workflows/ci.yml`). A separate, manually triggered workflow builds macOS bundles for Apple Silicon and Intel.
+CI runs `npm ci`, `npm run lint`, and `npm test` on every push to `main` and every pull request (`.github/workflows/ci.yml`). A separate workflow (`.github/workflows/macos-dmg.yml`) builds an ad-hoc-signed universal DMG: run it manually from the Actions tab to download the artifact, or push a `v*` tag to attach the DMG and its checksum to a GitHub release. The build is not notarized, so first launch needs right-click → Open.
 
 ## Data and backup model
 
