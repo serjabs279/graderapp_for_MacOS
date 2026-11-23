@@ -9,3 +9,7 @@ coverage/
 
 # Keep release signing credentials out of version control.
 keystore.properties
+*.keystore
+
+# Installer artifacts are published as release attachments, not committed.
+release/

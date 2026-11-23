@@ -166,6 +166,7 @@ export default function ClassManagerView() {
   // Search/Sort roster states
   const [studentSearch, setStudentSearch] = useState('');
   const [studentSort, setStudentSort] = useState<'name-asc' | 'name-desc' | 'lrn' | 'sex'>('name-asc');
+  const [rosterFilter, setRosterFilter] = useState<'Active' | 'Transferred' | 'Dropped'>('Active');
 
   // SHS Custom Weights Modal State
   const [shsCustomModalOpen, setShsCustomModalOpen] = useState(false);
@@ -934,23 +935,47 @@ export default function ClassManagerView() {
   }
 
   // Active roster and assessments sorting
-  const activeStudents = activeProject.students
-    .filter(s => s.status !== 'Dropped' && s.status !== 'Transferred')
-    .filter(s => {
-      if (!studentSearch.trim()) return true;
-      const q = studentSearch.toLowerCase();
-      return s.name.toLowerCase().includes(q) || s.lrn.includes(q);
-    });
+  const rosterCounts = activeProject.students.reduce(
+    (counts, student) => {
+      counts[student.status || 'Active'] += 1;
+      return counts;
+    },
+    { Active: 0, Transferred: 0, Dropped: 0 }
+  );
 
-  if (studentSort === 'name-asc') {
-    activeStudents.sort((a, b) => a.name.localeCompare(b.name));
-  } else if (studentSort === 'name-desc') {
-    activeStudents.sort((a, b) => b.name.localeCompare(a.name));
-  } else if (studentSort === 'lrn') {
-    activeStudents.sort((a, b) => a.lrn.localeCompare(b.lrn));
-  } else if (studentSort === 'sex') {
-    activeStudents.sort((a, b) => a.sex.localeCompare(b.sex));
-  }
+  const firstActiveStudent = activeProject.students.find(s => (s.status || 'Active') === 'Active');
+
+  const matchesStudentSearch = (s: Student) => {
+    if (!studentSearch.trim()) return true;
+    const q = studentSearch.toLowerCase();
+    return s.name.toLowerCase().includes(q) || s.lrn.includes(q);
+  };
+
+  const sortStudents = (list: Student[]) => {
+    const sorted = [...list];
+    if (studentSort === 'name-asc') {
+      sorted.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (studentSort === 'name-desc') {
+      sorted.sort((a, b) => b.name.localeCompare(a.name));
+    } else if (studentSort === 'lrn') {
+      sorted.sort((a, b) => a.lrn.localeCompare(b.lrn));
+    } else if (studentSort === 'sex') {
+      sorted.sort((a, b) => a.sex.localeCompare(b.sex));
+    }
+    return sorted;
+  };
+
+  const activeStudents = sortStudents(
+    activeProject.students
+      .filter(s => s.status !== 'Dropped' && s.status !== 'Transferred')
+      .filter(matchesStudentSearch)
+  );
+
+  const rosterStudents = sortStudents(
+    activeProject.students
+      .filter(s => (s.status || 'Active') === rosterFilter)
+      .filter(matchesStudentSearch)
+  );
 
   const sortedAssessments = [...(activeQuarterData?.assessments || [])].sort((a, b) => a.order - b.order);
   const wwAssessments = sortedAssessments.filter(a => a.category === 'WOW');
@@ -1087,14 +1112,14 @@ export default function ClassManagerView() {
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
             >
-              Roster ({activeProject.students.length})
+              Roster ({rosterCounts.Active})
             </button>
             <button
               onClick={() => {
                 setActiveTab('reports');
-                // Auto-select first student for individual card if none selected
-                if (!reportStudentId && activeProject.students.length > 0) {
-                  setReportStudentId(activeProject.students[0].id);
+                // Auto-select first active student for individual card if none selected
+                if (!reportStudentId && firstActiveStudent) {
+                  setReportStudentId(firstActiveStudent.id);
                 }
               }}
               className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${activeTab === 'reports'
@@ -1135,7 +1160,7 @@ export default function ClassManagerView() {
 
           {/* Class context and grading controls */}
           <div className="ui-panel space-y-3 p-4">
-            <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
               {activeProject.workspace === 'SHS' && (
                 <div className="min-w-0">
                   <label htmlFor="shs-assessment-profile" className="ui-label mb-1.5">Assessment profile</label>
@@ -1208,20 +1233,6 @@ export default function ClassManagerView() {
                   <option value="2027">MATATAG Adjusted Transmutation (SY 2027-2028)</option>
                 </select>
               </div>
-
-              {/* Dynamic student filtering directly on spreadsheet canvas */}
-              <div className="relative min-w-0 sm:col-span-2 lg:col-span-1">
-                <label htmlFor="learner-filter" className="ui-label mb-1.5">Filter learners</label>
-                <Search className="pointer-events-none absolute bottom-2.5 left-2.5 size-4 text-slate-400" aria-hidden="true" />
-                <input
-                  id="learner-filter"
-                  type="text"
-                  placeholder="Name or LRN..."
-                  value={studentSearch}
-                  onChange={(e) => setStudentSearch(e.target.value)}
-                  className="ui-field pl-8 pr-3"
-                />
-              </div>
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
@@ -1240,60 +1251,31 @@ export default function ClassManagerView() {
               </p>
             </div>
 
-            {/* Quick add assessment, edit history, modes, and data tools */}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <button
-                  onClick={() => openAddAssessmentModal('WOW')}
-                  className="ui-button whitespace-nowrap"
-                  title="Add Written Work column"
-                >
-                  <Plus className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>Written work</span>
-                </button>
-
-                <button
-                  onClick={() => openAddAssessmentModal('PPT')}
-                  className="ui-button whitespace-nowrap"
-                  title="Add Performance Task column"
-                >
-                  <Plus className="size-4" aria-hidden="true" />
-                  <span>Performance task</span>
-                </button>
-
-                <button
-                  onClick={() => openAddAssessmentModal('QSTE')}
-                  className="ui-button whitespace-nowrap"
-                  title="Add Quarterly Exam column"
-                >
-                  <Plus className="size-4 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
-                  <span>Quarterly exam</span>
-                </button>
-              </div>
-
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {/* Score edit history and quarter modes */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <button
                   disabled={undoStack.length === 0}
                   onClick={handleUndo}
-                  className="ui-button whitespace-nowrap"
-                  title="Undo score edit"
+                  aria-label="Undo last score edit"
+                  className="ui-button px-2.5"
+                  title={`Undo last score edit (${undoStack.length} step${undoStack.length === 1 ? '' : 's'} available)`}
                 >
                   <RotateCcw className="size-4" aria-hidden="true" />
-                  <span>Undo ({undoStack.length})</span>
                 </button>
                 <button
                   disabled={redoStack.length === 0}
                   onClick={handleRedo}
-                  className="ui-button whitespace-nowrap"
-                  title="Redo score edit"
+                  aria-label="Redo score edit"
+                  className="ui-button px-2.5"
+                  title={`Redo score edit (${redoStack.length} step${redoStack.length === 1 ? '' : 's'} available)`}
                 >
                   <RotateCw className="size-4" aria-hidden="true" />
-                  <span>Redo ({redoStack.length})</span>
                 </button>
               </div>
 
               {/* ── Mastery-Based Reassessment Toggle ── */}
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5 ml-auto">
                 <button
                   onClick={() => {
                     const next = !reassessmentMode;
@@ -1353,49 +1335,58 @@ export default function ClassManagerView() {
                   </button>
                 )}
               </div>
+            </div>
 
-              {/* Import, backup, and export tools */}
-              <div className="flex min-w-0 flex-wrap items-center gap-1.5 lg:ml-auto">
-                <button
-                  onClick={() => setShowExcelImportModal(true)}
-                  className="ui-button whitespace-nowrap"
-                  title="Import scores and records from an Excel file"
-                >
-                  <FileUp className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>Import Excel record</span>
-                </button>
-                <button
-                  onClick={() => setShowTsekImportModal(true)}
-                  className="ui-button whitespace-nowrap"
-                  title="Import raw exam scores exported from TSEK"
-                >
-                  <ScanLine className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>Import TSEK scores</span>
-                </button>
-                <button
-                  onClick={() => setIsRestoreModalOpen(true)}
-                  className="ui-button whitespace-nowrap"
-                  title="Restore this gradebook from a JSON backup"
-                >
-                  <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                  <span>Restore backup</span>
-                </button>
-                <button
-                  onClick={() => setIsExcelExportOpen(true)}
-                  className="ui-button whitespace-nowrap"
-                  title="Export this class record for the adviser portal"
-                >
-                  <FileDown className="size-4" aria-hidden="true" />
-                  <span>Export for adviser</span>
-                </button>
-                <button
-                  onClick={handleExportCSVReport}
-                  className="ui-button whitespace-nowrap"
-                  title="Export the class record as CSV"
-                >
-                  <FileSpreadsheet className="size-4" aria-hidden="true" />
-                  <span>Export class record</span>
-                </button>
+            {/* Import and export tools, grouped by direction */}
+            <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center">
+                <span id="gradebook-import-label" className="text-xs font-semibold text-slate-500 dark:text-slate-400">Import</span>
+                <div role="group" aria-labelledby="gradebook-import-label" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => setShowExcelImportModal(true)}
+                    className="ui-button whitespace-nowrap"
+                    title="Import scores and records from an Excel file"
+                  >
+                    <FileUp className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span>Import Excel record</span>
+                  </button>
+                  <button
+                    onClick={() => setShowTsekImportModal(true)}
+                    className="ui-button whitespace-nowrap"
+                    title="Import raw exam scores exported from TSEK"
+                  >
+                    <ScanLine className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span>Import TSEK scores</span>
+                  </button>
+                  <button
+                    onClick={() => setIsRestoreModalOpen(true)}
+                    className="ui-button whitespace-nowrap"
+                    title="Restore this gradebook from a JSON backup"
+                  >
+                    <ShieldCheck className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                    <span>Restore backup</span>
+                  </button>
+                </div>
+
+                <span id="gradebook-export-label" className="text-xs font-semibold text-slate-500 dark:text-slate-400">Export</span>
+                <div role="group" aria-labelledby="gradebook-export-label" className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => setIsExcelExportOpen(true)}
+                    className="ui-button whitespace-nowrap"
+                    title="Export this class record for the adviser portal"
+                  >
+                    <FileDown className="size-4" aria-hidden="true" />
+                    <span>Export for adviser</span>
+                  </button>
+                  <button
+                    onClick={handleExportCSVReport}
+                    className="ui-button whitespace-nowrap"
+                    title="Export the class record as CSV"
+                  >
+                    <FileSpreadsheet className="size-4" aria-hidden="true" />
+                    <span>Export class record</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1421,9 +1412,13 @@ export default function ClassManagerView() {
             </div>
           )}
 
-          {activeProject.students.length === 0 ? (
+          {rosterCounts.Active === 0 ? (
             <div className="ui-panel min-w-0 py-16 text-center space-y-4">
-              <p className="text-pretty text-sm text-slate-600 font-medium">Roster empty. Please import or create student accounts first.</p>
+              <p className="text-pretty text-sm text-slate-600 font-medium">
+                {activeProject.students.length === 0
+                  ? 'Roster empty. Please import or create student accounts first.'
+                  : `No active learners. All ${activeProject.students.length} learner(s) are tagged Transferred or Dropped, so they are excluded from the gradebook. Open the Learner Roster to review them and restore anyone tagged by mistake.`}
+              </p>
               <button
                 onClick={() => setActiveTab('roster')}
                 className="ui-button-primary"
@@ -1458,6 +1453,34 @@ export default function ClassManagerView() {
           ) : (
             /* Spreadsheet Table */
             <div className="ui-panel min-w-0 overflow-hidden">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 px-3 py-2.5 dark:border-slate-800">
+                <label htmlFor="learner-filter" className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  Filter learners
+                </label>
+                <div className="relative w-full min-w-0 sm:w-64">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                  <input
+                    id="learner-filter"
+                    type="text"
+                    placeholder="Name or LRN..."
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    className="ui-field pl-8 pr-3"
+                  />
+                </div>
+                {studentSearch.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setStudentSearch('')}
+                    className="ui-button whitespace-nowrap"
+                  >
+                    Clear filter
+                  </button>
+                )}
+                <span className="ml-auto text-xs tabular-nums text-slate-500 dark:text-slate-400">
+                  Showing {activeStudents.length} of {rosterCounts.Active}
+                </span>
+              </div>
               <div className="min-w-0 max-w-full overflow-x-auto">
                 <table ref={gradebookTableRef} className="gradebook-grid tabular-nums w-full text-left border-collapse border-spacing-0 select-none">
                   <thead>
@@ -2384,7 +2407,7 @@ export default function ClassManagerView() {
             {/* Search and Sort controls */}
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3.5 pb-2 border-b border-slate-100 dark:border-slate-900">
               <h3 className="ui-section-title text-balance">
-                Learners Roster Directory ({activeProject.students.length})
+                Learners Roster Directory ({rosterCounts[rosterFilter]})
               </h3>
 
               <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -2412,13 +2435,62 @@ export default function ClassManagerView() {
               </div>
             </div>
 
+            {/* Registration status filter */}
+            <div
+              role="group"
+              aria-label="Filter learners by registration status"
+              className="flex flex-wrap gap-1 bg-slate-50 dark:bg-slate-950 p-1 rounded-xl border border-slate-200 dark:border-slate-900 text-sm w-fit"
+            >
+              {(['Active', 'Transferred', 'Dropped'] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  aria-pressed={rosterFilter === status}
+                  onClick={() => setRosterFilter(status)}
+                  className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer tabular-nums ${rosterFilter === status
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white'
+                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                >
+                  {status} ({rosterCounts[status]})
+                </button>
+              ))}
+            </div>
+
             {activeProject.students.length === 0 ? (
               <div className="text-center py-12 text-slate-600 text-sm font-semibold">
                 Roster empty. Register students manually on the right or use batch import.
               </div>
+            ) : rosterStudents.length === 0 ? (
+              <div className="text-center py-12 space-y-3">
+                <p className="text-pretty text-sm text-slate-600 font-semibold">
+                  {studentSearch.trim()
+                    ? `No ${rosterFilter.toLowerCase()} learners match "${studentSearch.trim()}".`
+                    : rosterFilter === 'Active'
+                      ? `No active learners. All ${activeProject.students.length} learner(s) are tagged Transferred or Dropped, so they no longer appear in the gradebook.`
+                      : `No learners are tagged ${rosterFilter}.`}
+                </p>
+                {studentSearch.trim() ? (
+                  <button type="button" onClick={() => setStudentSearch('')} className="ui-button">
+                    Clear search
+                  </button>
+                ) : rosterFilter !== 'Active' ? (
+                  <button type="button" onClick={() => setRosterFilter('Active')} className="ui-button">
+                    Show active learners
+                  </button>
+                ) : rosterCounts.Transferred > 0 ? (
+                  <button type="button" onClick={() => setRosterFilter('Transferred')} className="ui-button">
+                    Review transferred learners
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => setRosterFilter('Dropped')} className="ui-button">
+                    Review dropped learners
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-900 max-h-[500px] overflow-y-auto pr-1">
-                {activeStudents.map((st) => (
+                {rosterStudents.map((st) => (
                   <div key={st.id} className="py-3.5 flex justify-between items-center hover:bg-slate-50/30 dark:hover:bg-slate-900/10 px-2 rounded-xl transition-colors">
                     <div className="space-y-1">
                       <h4 className="ui-section-title text-balance">{st.name}</h4>
@@ -2427,11 +2499,23 @@ export default function ClassManagerView() {
                       </p>
                       <span className={`text-sm tabular-nums font-semibold px-1.5 py-0.5 rounded-sm ${st.status === 'Active' ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20' : st.status === 'Dropped' ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/20' : 'bg-slate-50 text-slate-500 dark:bg-slate-950/20'
                         }`}>
-                        {st.status}
+                        {st.status || 'Active'}
                       </span>
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      {(st.status || 'Active') !== 'Active' && (
+                        <button aria-label={`Mark ${st.name} as Active`}
+                          onClick={() => {
+                            updateStudentInActive({ ...st, status: 'Active' });
+                            globalToast.show('success', `${st.name} is back on the active roster with all previous scores intact.`, 'Learner Reactivated');
+                          }}
+                          className="ui-icon-button text-emerald-600 dark:text-emerald-400"
+                          title="Mark as Active"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button aria-label="Edit Student details"
                         onClick={() => setEditingStudent(st)}
                         className="ui-icon-button"

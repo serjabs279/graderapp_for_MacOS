@@ -1568,7 +1568,7 @@ export default function DashboardView() {
                         )}
                       </div>
                       <div className="text-sm text-slate-600 dark:text-slate-600 leading-relaxed font-semibold">
-                        Quarter: {proj.lastActiveQuarter || '1st Quarter'} | S.Y. {proj.schoolYear} | Learners: {proj.students.length}
+                        Quarter: {proj.lastActiveQuarter || '1st Quarter'} | S.Y. {proj.schoolYear} | Learners: {proj.students.filter(s => s.status !== 'Dropped' && s.status !== 'Transferred').length}
                       </div>
                       <div className="text-sm tabular-nums text-slate-600 flex items-center gap-1.5">
                         <Clock className="h-3 w-3" /> Updated {new Date(proj.updatedAt).toLocaleDateString()}
