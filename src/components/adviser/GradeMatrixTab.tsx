@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AdviserClass } from '../../types';
 import { GradeMatrix, StudentGradeRow, getQuarterKeys, computeAttendanceSummary, computeSubjectFinal } from '../../utils/adviserUtils';
-import { Edit3, Check, X, AlertCircle, Eye, Download } from 'lucide-react';
+import { getScopedSubjectNames } from '../../utils/adviser/quarterFinalization';
+import { Edit3, Check, X, AlertCircle, Eye, Download, Trash2 } from 'lucide-react';
 import StudentGradesModal from './StudentGradesModal';
 import RenameSubjectModal from './RenameSubjectModal';
+import DangerConfirmModal from '../DangerConfirmModal';
 import { globalToast } from '../../context/ToastContext';
 import { exportGradeMatrixJSON } from '../../utils/adviser/sf10MatrixExport';
 
@@ -14,7 +16,7 @@ interface Props {
 }
 
 export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
-  const { overrideStudentGrade, globalSettings } = useApp();
+  const { overrideStudentGrade, deleteSubjectFromAdviserClass, globalSettings } = useApp();
   const quarterKeys = getQuarterKeys(adviserClass.workspace);
 
   // Final grades stay null until every quarter is imported, so open on the
@@ -34,8 +36,70 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
   // Student grades view modal
   const [viewingStudent, setViewingStudent] = useState<StudentGradeRow | null>(null);
 
-  // Rename subject modal
-  const [renamingSubject, setRenamingSubject] = useState<string | null>(null);
+  // Rename subject modal. SHS direct-entry subjects exist per quarter, so the
+  // hidden UID travels with the target to keep the rename inside this quarter.
+  const [renamingSubject, setRenamingSubject] = useState<{ name: string; subjectUID?: string } | null>(null);
+
+  // Delete-subject confirmation
+  const [deletingSubject, setDeletingSubject] = useState<{ name: string; subjectUID?: string } | null>(null);
+
+  const directRecordInActiveQuarter = (subjectName: string) =>
+    activeQuarter === 'Final'
+      ? undefined
+      : adviserClass.importedGrades.find(
+          g => g.isDirectEntry && g.subjectName === subjectName && g.quarterKey === activeQuarter
+        );
+
+  const hasDirectEntryRecords = (subjectName: string) =>
+    adviserClass.workspace === 'SHS' &&
+    adviserClass.importedGrades.some(g => g.isDirectEntry && g.subjectName === subjectName);
+
+  // Direct-entry subjects are quarter-specific; Final view has no single
+  // quarter to scope them to, so it does not offer rename/delete for them.
+  const canManageSubjectInView = (subjectName: string) =>
+    activeQuarter !== 'Final' || !hasDirectEntryRecords(subjectName);
+
+  const makeSubjectTarget = (subjectName: string) => ({
+    name: subjectName,
+    subjectUID: directRecordInActiveQuarter(subjectName)?.subjectUID,
+  });
+
+  const recordsForTarget = (target: { name: string; subjectUID?: string }) =>
+    adviserClass.importedGrades.filter(g =>
+      target.subjectUID
+        ? g.subjectUID === target.subjectUID
+        : g.subjectName === target.name && (adviserClass.workspace !== 'SHS' || !g.isDirectEntry)
+    );
+
+  const deletingSubjectRecords = deletingSubject ? recordsForTarget(deletingSubject) : [];
+
+  const requestDeleteSubject = (subjectName: string) => {
+    const target = makeSubjectTarget(subjectName);
+    const records = recordsForTarget(target);
+    const lockedQuarter = records.find(g => g.isLocked);
+    if (lockedQuarter) {
+      const scope = target.subjectUID ? ` in ${lockedQuarter.quarterKey}` : '';
+      globalToast.warning(
+        `"${subjectName}"${scope} is locked. Unlock its uploads in the Grade Import tab before deleting the subject.`,
+        'Subject Locked'
+      );
+      return;
+    }
+    setDeletingSubject(target);
+  };
+
+  const confirmDeleteSubject = () => {
+    if (!deletingSubject) return;
+    const scope = deletingSubject.subjectUID && activeQuarter !== 'Final' ? ` from ${activeQuarter}` : '';
+    deleteSubjectFromAdviserClass(adviserClass.id, deletingSubject.name, {
+      subjectUID: deletingSubject.subjectUID,
+    });
+    globalToast.success(
+      `"${deletingSubject.name}" was removed${scope}.`,
+      'Subject Deleted'
+    );
+    setDeletingSubject(null);
+  };
 
   // Local state for grade override modal
   const [editingCell, setEditingCell] = useState<{
@@ -51,10 +115,21 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
   const [overrideReason, setOverrideReason] = useState<string>('');
   const [modalError, setModalError] = useState<string | null>(null);
 
+  // SHS: once quarters are finalized, a quarter only shows the subjects that
+  // actually belong to it. JHS and un-finalized classes keep every column.
+  const scopedSubjectNames = useMemo(
+    () => (activeQuarter === 'Final' ? null : getScopedSubjectNames(adviserClass, activeQuarter)),
+    [adviserClass, activeQuarter]
+  );
+  const isSubjectVisible = (subjectName: string) =>
+    !scopedSubjectNames || scopedSubjectNames.has(subjectName);
+
   // Extract column headers by inspecting the first row
   const columns: Array<{ label: string; isComposite?: boolean; parentGroup?: string; isMain?: boolean }> = [];
   if (gradeMatrix.length > 0) {
-    gradeMatrix[0].subjects.forEach(subj => {
+    gradeMatrix[0].subjects
+      .filter(subj => isSubjectVisible(subj.subjectName))
+      .forEach(subj => {
       if (subj.isLanguageGroup && subj.languageComponents) {
         subj.languageComponents.forEach(comp => {
           columns.push({ label: comp, isComposite: true, parentGroup: subj.subjectName, isMain: false });
@@ -137,6 +212,11 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
         <div>
           <h2 className="adviser-heading">Grade matrix</h2>
           <p className="adviser-description">Review grades by quarter. Select a learner to see their record, or a grade to make a correction.</p>
+          {scopedSubjectNames && (
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {activeQuarter} shows only its own subjects; whole-year subjects appear in every quarter.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -166,8 +246,10 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
         <div className="flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl">
           <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 leading-relaxed">
-            Some subjects are only partially graded, so their final grades show as — until every quarter is imported.
-            The imported grades are available under the quarter tabs above.
+            Some subjects are only partially graded, so their own final shows — until every quarter is imported.
+            A learner&apos;s general average covers his completed subjects only and is marked pending, ranked, or
+            awarded only once all his subjects are complete. The imported grades are available under the quarter
+            tabs above.
           </p>
         </div>
       )}
@@ -204,15 +286,25 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
                   <th key={cIdx} scope="col" className="min-w-28 border-r border-slate-200 px-3 py-3 text-center font-medium text-slate-600 dark:border-slate-800 dark:text-slate-400">
                     <div className="flex items-center justify-center gap-1">
                       <span>{col.label}</span>
-                      {col.isMain && (
-                        <button
-                          onClick={() => setRenamingSubject(col.label)}
-                          title={`Rename subject "${col.label}"`}
-                          aria-label={`Rename subject "${col.label}"`}
-                          className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                        >
-                          <Edit3 className="size-3.5" aria-hidden="true" />
-                        </button>
+                      {col.isMain && canManageSubjectInView(col.label) && (
+                        <>
+                          <button
+                            onClick={() => setRenamingSubject(makeSubjectTarget(col.label))}
+                            title={`Rename subject "${col.label}"`}
+                            aria-label={`Rename subject "${col.label}"`}
+                            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                          >
+                            <Edit3 className="size-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            onClick={() => requestDeleteSubject(col.label)}
+                            title={`Delete subject "${col.label}"`}
+                            aria-label={`Delete subject "${col.label}"`}
+                            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </th>
@@ -265,7 +357,7 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
                       <div className="text-xs font-normal text-slate-500 dark:text-slate-400">{row.lrn}</div>
                     </td>
 
-                    {row.subjects.map((subj, sIdx) => {
+                    {row.subjects.filter(subj => isSubjectVisible(subj.subjectName)).map((subj, sIdx) => {
                       if (subj.isLanguageGroup && subj.languageComponents) {
                         return (
                           <React.Fragment key={sIdx}>
@@ -320,6 +412,14 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
                       (genAvgToDisplay < adviserClass.promotionPassingGrade ? 'text-red-600 dark:text-red-400' : 'text-amber-700 dark:text-amber-500')
                     }`}>
                       {genAvgToDisplay?.toFixed(2) ?? '—'}
+                      {activeQuarter === 'Final' && (row.pendingSubjects?.length ?? 0) > 0 && (
+                        <div
+                          className="text-[10px] font-normal leading-tight text-amber-600 dark:text-amber-400"
+                          title={`Average covers completed subjects only. No final yet: ${row.pendingSubjects!.join(', ')}`}
+                        >
+                          {row.pendingSubjects!.length} pending
+                        </div>
+                      )}
                     </td>
 
                     {activeQuarter === 'Final' && (
@@ -446,10 +546,44 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
       {renamingSubject && (
         <RenameSubjectModal
           adviserClass={adviserClass}
-          subjectName={renamingSubject}
+          subjectName={renamingSubject.name}
+          subjectUID={renamingSubject.subjectUID}
+          quarterLabel={activeQuarter === 'Final' ? undefined : activeQuarter}
           onClose={() => setRenamingSubject(null)}
         />
       )}
+
+      {/* Delete Subject Confirmation */}
+      <DangerConfirmModal
+        isOpen={deletingSubject !== null}
+        title={`Delete "${deletingSubject?.name ?? ''}"?`}
+        confirmLabel="Delete subject"
+        onConfirm={confirmDeleteSubject}
+        onClose={() => setDeletingSubject(null)}
+      >
+        {deletingSubject?.subjectUID ? (
+          <p className="text-pretty">
+            This removes <strong>{deletingSubject.name}</strong> only from{' '}
+            <strong>{activeQuarter}</strong>
+            {deletingSubjectRecords.length > 0 && (
+              <> — {deletingSubjectRecords.length} record{deletingSubjectRecords.length === 1 ? '' : 's'}</>
+            )}
+            . Its same-named subject in other quarters stays untouched.
+          </p>
+        ) : (
+          <p className="text-pretty">
+            This removes <strong>{deletingSubject?.name}</strong> from the grade matrix for every quarter
+            {deletingSubjectRecords.length > 0 && (
+              <> — {deletingSubjectRecords.length} uploaded quarter{deletingSubjectRecords.length === 1 ? '' : 's'} (
+              {deletingSubjectRecords.map(g => g.quarterKey).join(', ')})</>
+            )}.
+          </p>
+        )}
+        <p className="mt-2 text-pretty text-slate-500 dark:text-slate-400">
+          Manual overrides stay in the audit log. Teacher files on your device are not touched, and you can
+          import the subject again later.
+        </p>
+      </DangerConfirmModal>
     </div>
   );
 }

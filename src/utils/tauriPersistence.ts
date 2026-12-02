@@ -17,6 +17,8 @@
  * Degrades gracefully in browser / non-Tauri mode (no-ops all file operations).
  */
 
+import { safeSetItem } from './safeStorage';
+
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -55,8 +57,8 @@ async function ensureDataDir(fs: Awaited<ReturnType<typeof getTauriFs>>): Promis
  * Save to both localStorage AND AppData file backup.
  */
 export async function persistSave(key: string, value: string): Promise<void> {
-  // Always write localStorage
-  try { localStorage.setItem(key, value); } catch {}
+  // Always write localStorage; safeSetItem also raises the quota warning.
+  safeSetItem(key, value);
 
   // Also write to AppData file (Tauri only)
   const fileName = FILE_MAP[key];

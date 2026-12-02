@@ -1,10 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AdviserClass, HonorsLabel } from '../../types';
-import { GradeMatrix, StudentGradeRow, getQuarterHonors, getQuarterKeys, getQuarterTrackedSubjects, isQuarterComplete } from '../../utils/adviserUtils';
+import { GradeMatrix, StudentGradeRow, getQuarterHonors, getQuarterKeys, getQuarterTrackedSubjects, getQuarterScopeKeys, isQuarterComplete } from '../../utils/adviserUtils';
 import { generateAcademicAchieverCertificates, getDefaultCertificateDate } from '../../utils/adviser/certificateGenerator';
 import { exportFile } from '../../utils/fileExportAdapter';
-import { isAndroid } from '../../utils/platform';
+import { isAndroid, isMacDesktop } from '../../utils/platform';
 import { globalToast } from '../../context/ToastContext';
 import { Star, Printer, Medal, Award, Eye, Download, AlertCircle } from 'lucide-react';
 import jsPDF from 'jspdf';
@@ -54,11 +54,10 @@ export default function AwardeesTab({ adviserClass, gradeMatrix }: Props) {
     if (activePeriod === 'Final') {
       rows = gradeMatrix.filter(s => Boolean(s.honorsLabel));
     } else {
-      // A quarter award needs every subject graded so far that quarter; a
-      // learner with a missing subject or component is not yet eligible.
-      const trackedSubjects = getQuarterTrackedSubjects(gradeMatrix, activePeriod);
+      // A quarter award needs every subject this learner actually takes to be
+      // graded that quarter; a subject only section-mates take is not counted.
       rows = gradeMatrix.flatMap(s => {
-        if (!isQuarterComplete(s, activePeriod, trackedSubjects)) return [];
+        if (!isQuarterComplete(s, activePeriod, adviserClass.workspace)) return [];
         const { average, honorsLabel } = getQuarterHonors(s, activePeriod, adviserClass.honorsCriteria);
         if (average === null || honorsLabel === null) return [];
         // The certificate and list PDFs read generalAverage, so carry the
@@ -80,12 +79,13 @@ export default function AwardeesTab({ adviserClass, gradeMatrix }: Props) {
     const subjects = gradeMatrix[0]?.subjects ?? [];
     const tracked = getQuarterTrackedSubjects(gradeMatrix, activePeriod);
     const graded = subjects.filter(s => tracked.has(s.subjectName)).length;
-    const hasAnyGrade = (row: StudentGradeRow) => row.subjects.some(s => s.quarters[activePeriod] != null);
+    const scope = getQuarterScopeKeys(adviserClass.workspace, activePeriod);
+    const hasAnyGrade = (row: StudentGradeRow) => row.subjects.some(s => scope.some(qk => s.quarters[qk] != null));
     const incomplete = gradeMatrix.filter(row =>
-      hasAnyGrade(row) && !isQuarterComplete(row, activePeriod, tracked)
+      hasAnyGrade(row) && !isQuarterComplete(row, activePeriod, adviserClass.workspace)
     ).length;
     return { total: subjects.length, graded, incomplete };
-  }, [gradeMatrix, activePeriod]);
+  }, [gradeMatrix, activePeriod, adviserClass.workspace]);
 
   const averageLabel = activePeriod === 'Final' ? 'Final Average' : 'Quarter Average';
 
@@ -318,7 +318,7 @@ export default function AwardeesTab({ adviserClass, gradeMatrix }: Props) {
             <Download className="size-4" aria-hidden="true" /> Download list PDF
           </button>
           <button
-            onClick={() => { if (isAndroid()) handleDownloadAwardeesListPDF(); else window.print(); }}
+            onClick={() => { if (isAndroid() || isMacDesktop()) handleDownloadAwardeesListPDF(); else window.print(); }}
             className="adviser-button"
           >
             <Printer className="size-4" aria-hidden="true" /> Print list

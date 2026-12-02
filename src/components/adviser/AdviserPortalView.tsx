@@ -1,10 +1,11 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { createDefaultAdviserClass, buildGradeMatrix } from '../../utils/adviserUtils';
+import { getPendingFinalizeQuarters } from '../../utils/adviser/quarterFinalization';
 import { globalToast } from '../../context/ToastContext';
 import {
   GraduationCap, TableProperties, Trophy, Star, BarChart3, FileText, Settings2,
-  Plus, Users, BookOpen, History, AlertCircle,
+  Plus, Users, BookOpen, History, AlertCircle, LockKeyhole,
   Home, Activity, Trash2, X
 } from 'lucide-react';
 import GradeMatrixTab from './GradeMatrixTab';
@@ -46,6 +47,20 @@ export default function AdviserPortalView() {
     if (!activeAdviserClass) return null;
     return buildGradeMatrix(activeAdviserClass);
   }, [activeAdviserClass]);
+
+  const pendingQuarters = useMemo(
+    () =>
+      activeAdviserClass && activeAdviserClass.workspace === 'SHS'
+        ? getPendingFinalizeQuarters(activeAdviserClass)
+        : [],
+    [activeAdviserClass]
+  );
+
+  // Until the pending quarter is finalized, only Import Grades stays usable.
+  // The blocking dialog makes that impossible to miss (older users often skip banners).
+  const pendingQuarter = pendingQuarters[0] ?? null;
+  const quarterGateActive = Boolean(activeAdviserClass && pendingQuarter);
+  const showQuarterGate = quarterGateActive && activeTab !== 'import';
 
   const confirmDeleteClass = () => {
     if (!classPendingDelete) return;
@@ -145,6 +160,106 @@ export default function AdviserPortalView() {
         </div>
       </header>
 
+      {/* Inside Import Grades the dialog steps aside so the log is usable; keep a slim reminder. */}
+      {activeAdviserClass && pendingQuarters.length > 0 && activeTab === 'import' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2.5 sm:px-6 dark:border-amber-900/40 dark:bg-amber-950/20">
+          <p className="flex min-w-0 items-start gap-2 text-sm text-amber-800 dark:text-amber-300">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="text-pretty">
+              <span className="font-semibold">Still waiting: {pendingQuarters.join(', ')}.</span> Use
+              &ldquo;Finalize quarter&rdquo; in the log below. The other tabs stay locked until this is done.
+            </span>
+          </p>
+        </div>
+      )}
+
+      {/* Blocking gate: a banner was too easy to scroll past */}
+      {showQuarterGate && activeAdviserClass && pendingQuarter && (
+        <div className="ui-dialog-overlay">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="quarter-gate-title"
+            aria-describedby="quarter-gate-desc"
+            className="ui-dialog max-w-lg"
+          >
+            <div className="ui-dialog-body space-y-5 p-6 text-center sm:p-8">
+              <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-400">
+                <LockKeyhole className="size-7" aria-hidden="true" />
+              </div>
+
+              <div className="space-y-2">
+                <h2
+                  id="quarter-gate-title"
+                  className="text-balance text-xl font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Finish {pendingQuarter} first
+                </h2>
+                <p
+                  id="quarter-gate-desc"
+                  className="text-pretty text-base leading-relaxed text-slate-600 dark:text-slate-300"
+                >
+                  You still need to finalize{' '}
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">{pendingQuarter}</span> in
+                  Import Grades. Until then, the other tabs are locked.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-left text-sm leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400">
+                <p className="text-pretty">
+                  Finalizing tells the app which subjects run the whole year and which stay in one semester.
+                  This keeps 3rd and 4th Quarter from showing subjects they don&apos;t own and keeps the SF-9
+                  report card correct.
+                </p>
+                {pendingQuarters.length > 1 && (
+                  <p className="mt-2 font-medium text-amber-800 dark:text-amber-300">
+                    Quarters waiting: {pendingQuarters.join(', ')}.
+                  </p>
+                )}
+              </div>
+
+              {adviserClasses.length > 1 && (
+                <div className="space-y-1.5 text-left">
+                  <label htmlFor="quarter-gate-section" className="ui-label">Advisory class</label>
+                  <select
+                    id="quarter-gate-section"
+                    value={activeAdviserClass.id}
+                    onChange={e => setActiveAdviserClass(e.target.value)}
+                    className="adviser-field"
+                  >
+                    {adviserClasses.map(cls => (
+                      <option key={cls.id} value={cls.id}>
+                        {cls.gradeLevel} - {cls.section} ({cls.schoolYear})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('import')}
+                autoFocus
+                className="adviser-button adviser-button-primary w-full justify-center py-3 text-base"
+              >
+                <BookOpen className="size-5" aria-hidden="true" /> Go to Import Grades
+              </button>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Your saved grades are safe. This screen only asks you to finish one step.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveRoute('portal-select')}
+                className="mx-auto block text-sm font-medium text-slate-500 underline underline-offset-2 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Back to Main Hub
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* No Class Selected State */}
       {!activeAdviserClass && (
         <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
@@ -178,19 +293,43 @@ export default function AdviserPortalView() {
               <div key={group.label}>
                 <p className="mb-2 px-3 text-xs font-medium text-slate-500 dark:text-slate-400">{group.label}</p>
                 <div className="space-y-1">
-                  {group.items.map(tab => (
-                    <button key={tab.id} onClick={() => setActiveTab(tab.id)} className="adviser-nav-button" aria-current={activeTab === tab.id ? 'page' : undefined} title={tab.description}>
-                      {tab.icon}{tab.label}
-                    </button>
-                  ))}
+                  {group.items.map(tab => {
+                    const locked = quarterGateActive && tab.id !== 'import';
+                    return (
+                      <button
+                        key={tab.id}
+                        onClick={() => setActiveTab(tab.id)}
+                        disabled={locked}
+                        className="adviser-nav-button disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent dark:disabled:hover:bg-transparent"
+                        aria-current={activeTab === tab.id ? 'page' : undefined}
+                        title={locked ? `Finish ${pendingQuarter} in Import Grades first` : tab.description}
+                      >
+                        {tab.icon}{tab.label}
+                        {locked && <LockKeyhole className="ml-auto size-3.5 shrink-0" aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             ))}
           </nav>
           <nav aria-label="Adviser navigation" className="flex shrink-0 items-center gap-3 border-b border-slate-300 bg-white px-4 py-3 lg:hidden dark:border-slate-800 dark:bg-slate-900">
             <label htmlFor="adviser-view" className="shrink-0 text-sm text-slate-500 dark:text-slate-400">View</label>
-            <select id="adviser-view" value={activeTab} onChange={e => setActiveTab(e.target.value as PortalTab)} className="adviser-field">
-              {tabs.map(tab => <option key={tab.id} value={tab.id}>{tab.label}</option>)}
+            <select
+              id="adviser-view"
+              value={activeTab}
+              onChange={e => {
+                const next = e.target.value as PortalTab;
+                if (quarterGateActive && next !== 'import') return;
+                setActiveTab(next);
+              }}
+              className="adviser-field"
+            >
+              {tabs.map(tab => (
+                <option key={tab.id} value={tab.id} disabled={quarterGateActive && tab.id !== 'import'}>
+                  {tab.label}
+                </option>
+              ))}
             </select>
           </nav>
 

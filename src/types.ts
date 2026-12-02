@@ -50,6 +50,9 @@ export interface ImportedSubjectGrades {
   isLanguageGroup: boolean;
   isMAPEHGroup?: boolean;           // JHS-only composite marker
   grades: Record<string, number>;   // LRN → final grade
+  // LRN → learner name as printed on the imported file. Kept so data-health
+  // reports can name a learner whose LRN is missing from the Masterlist.
+  studentNames?: Record<string, string>;
   // For language/composite groups only: raw per-component grades before averaging
   languageRawGrades?: Record<string, Record<string, number>>; // subjectName → LRN → grade
   isLocked: boolean;
@@ -57,6 +60,9 @@ export interface ImportedSubjectGrades {
   importedAt: string;
   isDirectEntry?: boolean;          // true when created by Adviser Direct Grade Entry
   directEntryTeacher?: string;       // Optional name of part-time teacher
+  // Locked in when the adviser finalizes the quarter: does this subject run all year
+  // (one name across every quarter) or only inside its semester (Q1-Q2 or Q3-Q4)?
+  subjectDuration?: 'Whole Year' | 'One Semester';
 }
 
 export interface GradebookSnapshot {
@@ -112,7 +118,9 @@ export interface OverrideLogEntry {
     | 'Direct Grade Saved'
     | 'Direct Grade Edited'
     | 'Subject Renamed'
-    | 'Subject Deleted';
+    | 'Subject Deleted'
+    | 'Quarter Finalized'
+    | 'Quarter Reopened';
   previousValue?: string;
   newValue?: string;
   reason: string;
@@ -146,6 +154,13 @@ export interface AdviserClass {
   attendanceConfig: AttendanceConfig;
   importedGrades: ImportedSubjectGrades[];
   overrideLog: OverrideLogEntry[];
+  // quarterKey → ISO timestamp when the adviser finalized that quarter's
+  // subject timeframes. A finalized quarter is locked until it is reopened.
+  finalizedQuarters?: Record<string, string>;
+  // Quarter the adviser is actively editing (reopened, or grades saved through
+  // direct entry). The portal's finalize gate skips it so editing never
+  // deadlocks on asking to finalize the very quarter being worked on.
+  editingQuarter?: string;
   schoolLogoBase64?: string;
   depedLogoBase64?: string;
   trackStrand?: string;   // SHS only — default / section track & strand
@@ -277,7 +292,7 @@ export interface GlobalSettings {
 // ─── Archive System ──────────────────────────────────────────────────────────
 
 export const ARCHIVE_VERSION = '1.0';
-export const APP_VERSION = '2.0.3';
+export const APP_VERSION = '2.0.5';
 // Keep older versions listed here whenever ARCHIVE_VERSION is bumped, so old
 // archives stay readable. Shape changes need a normalizer in archiveValidation.
 export const SUPPORTED_ARCHIVE_VERSIONS: readonly string[] = ['1.0'];

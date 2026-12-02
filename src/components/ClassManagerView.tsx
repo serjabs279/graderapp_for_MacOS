@@ -8,10 +8,11 @@ import { globalToast } from '../context/ToastContext';
 import TeacherExcelExportModal from './TeacherExcelExportModal';
 import GradebookRestoreModal from './GradebookRestoreModal';
 import TsekScoresImportModal from './TsekScoresImportModal';
+import RosterExportModal from './RosterExportModal';
 import DangerConfirmModal, { TypeToConfirmField } from './DangerConfirmModal';
 import { parseTeacherExcelRecords } from '../utils/excelImportParser';
 import { exportFile } from '../utils/fileExportAdapter';
-import { isAndroid } from '../utils/platform';
+import { isAndroid, isMacDesktop } from '../utils/platform';
 import {
   Plus,
   Trash2,
@@ -130,6 +131,7 @@ export default function ClassManagerView() {
   // Smart Excel Class Record Import Modal State
   const [showExcelImportModal, setShowExcelImportModal] = useState(false);
   const [showTsekImportModal, setShowTsekImportModal] = useState(false);
+  const [showRosterExport, setShowRosterExport] = useState(false);
   const [parsedExcelData, setParsedExcelData] = useState<import('../utils/excelImportParser').ParsedExcelGradebook | null>(null);
   const [excelImportFile, setExcelImportFile] = useState<File | null>(null);
   const [isParsingExcel, setIsParsingExcel] = useState(false);
@@ -880,9 +882,10 @@ export default function ClassManagerView() {
     });
   };
 
-  // Print trigger: Android WebView has no window.print(), so export the same PDF instead.
+  // Print trigger: Android WebView and the macOS WKWebView have no working
+  // window.print(), so export the same PDF instead.
   const handlePrint = () => {
-    if (isAndroid() && activeProject) {
+    if ((isAndroid() || isMacDesktop()) && activeProject) {
       const filename = `Academic_Report_${activeProject.gradeLevel}_${activeProject.section}_${activeProject.subject}.pdf`
         .replace(/\s+/g, '_');
       exportClassRecordPDF(activeProject, filename)
@@ -2546,6 +2549,29 @@ export default function ClassManagerView() {
           {/* Roster inputs */}
           <div className="space-y-6">
 
+            {/* Export the roster for TSEK or printing */}
+            {activeProject.students.length > 0 && (
+              <div className="ui-panel min-w-0 p-6 md:p-8 space-y-4 h-fit">
+                <h3 className="ui-section-title text-balance flex items-center gap-2">
+                  <FileDown className="h-5 w-5 text-slate-600" />
+                  Export Class Roster
+                </h3>
+                <p className="text-pretty text-sm text-slate-600 leading-normal font-semibold">
+                  Download this section as a plain text list of LRN, Complete Name, and Sex for
+                  TSEK, or as the TSEK roster file (.json) or an editable Word table. LRNs are
+                  checked before the TSEK file is written.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowRosterExport(true)}
+                  className="ui-button w-full"
+                >
+                  <FileDown className="h-4 w-4" aria-hidden="true" />
+                  Export roster
+                </button>
+              </div>
+            )}
+
             {/* Manual student add */}
             <div className="ui-panel min-w-0 p-6 md:p-8 space-y-4 h-fit">
               <h3 className="ui-section-title text-balance flex items-center gap-2">
@@ -2763,7 +2789,7 @@ export default function ClassManagerView() {
                   onClick={handlePrint}
                   className="ui-button flex-1 sm:flex-none"
                 >
-                  <Printer className="h-4 w-4" /> {isAndroid() ? 'Print (PDF)' : 'Direct Print'}
+                  <Printer className="h-4 w-4" /> {isAndroid() || isMacDesktop() ? 'Print (PDF)' : 'Direct Print'}
                 </button>
                 <button
                   onClick={() => setIsExcelExportOpen(true)}
@@ -3759,6 +3785,13 @@ export default function ClassManagerView() {
             setUndoStack([]);
             setRedoStack([]);
           }}
+        />
+      )}
+
+      {showRosterExport && activeProject && (
+        <RosterExportModal
+          project={activeProject}
+          onClose={() => setShowRosterExport(false)}
         />
       )}
 

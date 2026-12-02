@@ -37,6 +37,16 @@ export const isDesktop = (): boolean => {
   return !isMobileDevice();
 };
 
+/**
+ * True inside the macOS desktop app. Its WKWebView (unlike WebView2 on Windows)
+ * does not implement window.print(), so print actions must route through PDF
+ * export there. Plain browsers on a Mac still print normally.
+ */
+export const isMacDesktop = (): boolean => {
+  if (typeof navigator === 'undefined' || !isTauri()) return false;
+  return /macintosh|mac os x/i.test(navigator.userAgent);
+};
+
 export type PlatformType = 'android' | 'ios' | 'electron' | 'tauri-desktop' | 'web';
 
 export const getPlatform = (): PlatformType => {

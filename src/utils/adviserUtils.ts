@@ -20,6 +20,8 @@ export interface StudentGradeRow {
   trackStrand?: string;
   subjects: SubjectGradeEntry[];
   generalAverage: number | null;
+  /** Subjects this learner has grades in but no complete final rating yet. */
+  pendingSubjects?: string[];
   rank?: number;
   honorsLabel?: HonorsLabel;
   promotionStatus?: PromotionStatus;
@@ -199,8 +201,24 @@ export function buildGradeMatrix(adviserClass: AdviserClass): GradeMatrix {
       };
     });
     const stObj = adviserClass.students.find(s => s.lrn === lrn);
-    // A general average is only meaningful once every subject has a complete final rating.
-    const allSubjectsComplete = subjectEntries.length > 0 && subjectEntries.every(s => s.finalGrade !== null);
+    // SHS sections mix tracks, so the average covers only the subjects this
+    // learner actually has grades in — a section-mate's extra subject (TVL's
+    // ICT for a HUMSS learner) never divides his average. JHS subjects are
+    // universal, so every column still counts there. Subjects still waiting for
+    // a complete final leave the mean alone but are surfaced as pending so a
+    // provisional number is never passed as final.
+    const takenSubjects = workspace === 'SHS'
+      ? subjectEntries.filter(s => Object.values(s.quarters).some(v => v !== null))
+      : subjectEntries;
+    const completedFinals = takenSubjects
+      .map(s => s.finalGrade)
+      .filter((g): g is number => g !== null);
+    // SHS averages only what is finished; JHS waits for every subject because
+    // all JHS learners take the same set.
+    const jhsAllComplete = takenSubjects.length > 0 && takenSubjects.every(s => s.finalGrade !== null);
+    const pendingSubjects = workspace === 'SHS'
+      ? takenSubjects.filter(s => s.finalGrade === null).map(s => s.subjectName)
+      : subjectEntries.filter(s => s.finalGrade === null).map(s => s.subjectName);
     return {
       lrn,
       name,
@@ -209,11 +227,18 @@ export function buildGradeMatrix(adviserClass: AdviserClass): GradeMatrix {
       birthdate: stObj?.birthdate,
       trackStrand: stObj?.trackStrand,
       subjects: subjectEntries,
-      generalAverage: allSubjectsComplete ? avg(subjectEntries.map(s => s.finalGrade)) : null
+      generalAverage: workspace === 'SHS'
+        ? (completedFinals.length > 0 ? avg(completedFinals) : null)
+        : (jhsAllComplete ? avg(completedFinals) : null),
+      pendingSubjects
     };
   });
 
-  const ranked = [...matrix].filter(s => s.generalAverage !== null).sort((a, b) => (b.generalAverage ?? 0) - (a.generalAverage ?? 0));
+  // Rank only learners whose own subjects are settled, so a provisional average
+  // built on fewer subjects never outranks a finished record.
+  const ranked = [...matrix]
+    .filter(s => s.generalAverage !== null && (s.pendingSubjects?.length ?? 0) === 0)
+    .sort((a, b) => (b.generalAverage ?? 0) - (a.generalAverage ?? 0));
   let rankCounter = 1;
   ranked.forEach((s, i) => {
     s.rank = (i > 0 && s.generalAverage === ranked[i - 1].generalAverage) ? ranked[i - 1].rank : rankCounter;
@@ -237,8 +262,13 @@ function classifyAverage(ga: number | null, minGrade: number, criteria: HonorsCr
 export function classifyHonors(row: StudentGradeRow, criteria: HonorsCriteria): HonorsLabel {
   const ga = row.generalAverage;
   if (ga === null) return null;
-  // Never award honors while any learning area still lacks a complete final rating.
-  if (row.subjects.some(s => s.finalGrade === null)) return null;
+  // Honors wait until every subject this learner counts is complete. For SHS
+  // that is his own graded subjects; a subject only section-mates take never
+  // blocks the award. Rows built before pendingSubjects existed fall back to
+  // the strict whole-row check.
+  const pending = row.pendingSubjects
+    ?? row.subjects.filter(s => s.finalGrade === null).map(s => s.subjectName);
+  if (pending.length > 0) return null;
   const allFinals = row.subjects.map(s => s.finalGrade).filter((g): g is number => g !== null);
   const minGrade = allFinals.length > 0 ? Math.min(...allFinals) : 0;
   return classifyAverage(ga, minGrade, criteria);
@@ -272,10 +302,27 @@ export function getQuarterTrackedSubjects(matrix: GradeMatrix, quarterKey: strin
   return tracked;
 }
 
-/** Quarter-complete: every tracked subject, including composite components, has a grade. */
-export function isQuarterComplete(row: StudentGradeRow, quarterKey: string, trackedSubjects: Set<string>): boolean {
+/**
+ * Quarters that share a learner's subject scope: JHS subjects run the whole
+ * year, while an SHS subject belongs to one semester (Q1-Q2 or Q3-Q4).
+ */
+export function getQuarterScopeKeys(workspace: 'JHS' | 'SHS', quarterKey: string): string[] {
+  const keys = getQuarterKeys(workspace);
+  if (workspace !== 'SHS') return keys;
+  const idx = keys.indexOf(quarterKey);
+  if (idx < 0) return keys;
+  return idx < 2 ? keys.slice(0, 2) : keys.slice(2);
+}
+
+/**
+ * Quarter-complete: every subject the learner actually takes (has a grade in
+ * this quarter's semester for SHS, in any quarter for JHS) has a grade for this
+ * quarter. Subjects only section-mates take never count against the learner.
+ */
+export function isQuarterComplete(row: StudentGradeRow, quarterKey: string, workspace: 'JHS' | 'SHS'): boolean {
+  const scope = getQuarterScopeKeys(workspace, quarterKey);
   return row.subjects.every(subj => {
-    if (!trackedSubjects.has(subj.subjectName)) return true;
+    if (!scope.some(qk => subj.quarters[qk] != null)) return true;
     if (subj.isLanguageGroup && subj.languageComponents?.length) {
       return subj.languageComponents.every(c => subj.languageQuarters?.[c]?.[quarterKey] != null);
     }
@@ -285,9 +332,11 @@ export function isQuarterComplete(row: StudentGradeRow, quarterKey: string, trac
 
 export function determinePromotion(row: StudentGradeRow, passingGrade: number, manualOverrides: Record<string, 'Promoted' | 'Retained'>): PromotionStatus {
   if (manualOverrides[row.lrn]) return manualOverrides[row.lrn];
-  if (row.subjects.length === 0) return 'To be Finalized';
-  // Missing subject/quarter grades must block a promotion decision.
-  if (row.subjects.some(s => s.finalGrade === null)) return 'To be Finalized';
+  // Missing finals for the learner's own subjects must block a decision; for
+  // SHS a subject he never took is not his and does not block.
+  const pending = row.pendingSubjects
+    ?? row.subjects.filter(s => s.finalGrade === null).map(s => s.subjectName);
+  if (pending.length > 0) return 'To be Finalized';
   const allFinals = row.subjects.map(s => s.finalGrade).filter((g): g is number => g !== null);
   if (allFinals.length === 0) return 'To be Finalized';
   if (allFinals.some(g => g < passingGrade)) return 'To be Finalized';
@@ -342,6 +391,7 @@ export function createDefaultAdviserClass(schoolYear: string, gradeLevel: string
       schoolDaysPerMonth: { June: 15, July: 23, August: 22, September: 21, October: 23, November: 20, January: 22, February: 20, March: 21, April: 10 }
     },
     importedGrades: [], overrideLog: [],
+    finalizedQuarters: {},
     availableTracksStrands: workspace === 'SHS' ? [...DEFAULT_SHS_TRACKS_STRANDS] : undefined,
   };
 }

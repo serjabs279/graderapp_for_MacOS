@@ -4,9 +4,24 @@ import { DEFAULT_GLOBAL_SETTINGS, SEED_PROJECTS } from '../data/seedData';
 import { SHS_PROFILES, getDefaultDepedPolicy } from '../utils';
 import { getCalendar, getProjectPeriods, getFirstPeriod } from '../calendar/academicCalendar';
 import { persistLoad, persistSave, bootstrapAppDataBackup } from '../utils/tauriPersistence';
-import { safeSetItem, safeRemoveItem } from '../utils/safeStorage';
+import { safeSetItem, safeRemoveItem, STORAGE_FULL_EVENT } from '../utils/safeStorage';
+import { compressLogoDataUrl, textByteLength } from '../utils/imageOptimization';
+import { stripDuplicateClassLogos } from '../utils/adviser/logoStorage';
 import { autoSaver } from '../utils/autoSave';
+import { finalizeQuarterOnClass, reopenQuarterOnClass } from '../utils/adviser/quarterFinalization';
+import { renameSubjectOnClass, deleteSubjectOnClass } from '../utils/adviser/subjectIdentity';
+import type { StorageLoadIssue } from '../utils/dataIntegrity';
 import { globalToast } from './ToastContext';
+
+export interface StorageCompactionResult {
+  beforeBytes: number;
+  afterBytes: number;
+  savedBytes: number;
+  compressedLogos: number;
+  removedLogoCopies: number;
+  schoolLogoBase64?: string;
+  depedLogoBase64?: string;
+}
 
 interface AppContextType {
   projects: Project[];
@@ -89,17 +104,37 @@ interface AppContextType {
   saveAdviserClass: (cls: AdviserClass) => void;
   updateAdviserClass: (classId: string, updater: (cls: AdviserClass) => AdviserClass) => void;
   deleteAdviserClass: (id: string) => void;
+  /** Shrinks stored logos and removes per-class copies identical to System Settings. */
+  compactStorage: () => Promise<StorageCompactionResult>;
+  /** Saved-data problems found while loading at startup (invalid JSON, etc.). */
+  storageIssues: StorageLoadIssue[];
   setActiveAdviserClass: (id: string | null) => void;
   importSubjectGrades: (classId: string, payload: ImportedSubjectGrades) => void;
   replaceSubjectGrades: (classId: string, subjectUID: string, quarterKey: string, payload: ImportedSubjectGrades) => void;
   lockSubjectGrades: (classId: string, subjectUID: string, quarterKey: string, lock: boolean) => void;
+  finalizeQuarter: (classId: string, quarterKey: string, timeframes: Record<string, 'Whole Year' | 'One Semester'>) => void;
+  reopenQuarter: (classId: string, quarterKey: string) => void;
   deleteImportedSubject: (classId: string, subjectUID: string, quarterKey: string) => void;
   setManualPromotionStatus: (classId: string, lrn: string, status: 'Promoted' | 'Retained' | null) => void;
   setObservedValue: (classId: string, lrn: string, quarter: string, field: 'responsible' | 'obedient' | 'compassionate' | 'kind' | 'serviceOriented', rating: ObservedValueRating) => void;
   setAttendance: (classId: string, lrn: string, month: string, daysAbsent: number) => void;
   addOverrideLogEntry: (classId: string, entry: Omit<OverrideLogEntry, 'id' | 'timestamp'>) => void;
   overrideStudentGrade: (classId: string, subjectUID: string, quarterKey: string, lrn: string, newGrade: number, reason: string, componentSubjectName?: string) => void;
-  renameSubjectInAdviserClass: (classId: string, oldSubjectName: string, newSubjectName: string) => void;
+  renameSubjectInAdviserClass: (
+    classId: string,
+    oldSubjectName: string,
+    newSubjectName: string,
+    options?: { subjectUID?: string }
+  ) => void;
+  deleteSubjectFromAdviserClass: (
+    classId: string,
+    subjectName: string,
+    options?: { subjectUID?: string }
+  ) => void;
+  renameImportedSubjectRecords: (
+    classId: string,
+    renames: Array<{ subjectUID: string; quarterKey: string; subjectName: string; newName: string }>
+  ) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -112,6 +147,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeRoute, setActiveRoute] = useState<'portal-select' | 'dashboard' | 'class-manager' | 'settings' | 'about' | 'adviser'>('portal-select');
   const [workspaceMode, setWorkspaceModeState] = useState<'JHS' | 'SHS'>('JHS');
   const [adviserClasses, setAdviserClasses] = useState<AdviserClass[]>([]);
+
+  // Saved-data problems found while loading at startup (surfaced in the corruption dialog)
+  const [storageIssues, setStorageIssues] = useState<StorageLoadIssue[]>([]);
 
   // Yearly reset prompt
   const [yearlyResetDue, setYearlyResetDue] = useState<boolean>(false);
@@ -127,6 +165,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Load from local storage (with AppData fallback for Tauri reinstall safety)
   useEffect(() => {
     const initAsync = async () => {
+      // Saved-data problems collected during this load. Critical ones pop the
+      // corruption dialog; minor preferences are listed quietly.
+      const loadIssues: StorageLoadIssue[] = [];
+      const recordLoadIssue = (
+        key: string,
+        label: string,
+        error: unknown,
+        consequence: string,
+        severity: StorageLoadIssue['severity'] = 'critical'
+      ) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        loadIssues.push({
+          key,
+          label,
+          message: `The saved value could not be read (${detail}).`,
+          consequence,
+          severity,
+          detectedAt: new Date().toISOString(),
+        });
+      };
+      const parseBooleanPreference = (
+        raw: string | null,
+        key: string,
+        label: string
+      ): boolean | null => {
+        if (raw === null) return null;
+        try {
+          return Boolean(JSON.parse(raw));
+        } catch (error) {
+          recordLoadIssue(key, label, error, 'The setting was reset to its default value.', 'info');
+          return null;
+        }
+      };
+
       // ── Simple keys (localStorage only, no big data) ─────────────────
       const localActiveId  = localStorage.getItem('srphs_active_id_p2');
       const localDarkMode  = localStorage.getItem('srphs_dark_mode');
@@ -136,8 +208,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const localUsername  = localStorage.getItem('srphs_auth_username');
       const localPassword  = localStorage.getItem('srphs_auth_password');
 
-      if (localSidebar)  setSidebarCollapsedState(JSON.parse(localSidebar));
-      if (localLoggedIn) setIsLoggedIn(JSON.parse(localLoggedIn));
+      const sidebarPref = parseBooleanPreference(localSidebar, 'srphs_sidebar_collapsed', 'Sidebar preference');
+      const loggedInPref = parseBooleanPreference(localLoggedIn, 'srphs_logged_in', 'Sign-in state');
+      if (sidebarPref !== null) setSidebarCollapsedState(sidebarPref);
+      if (loggedInPref !== null) setIsLoggedIn(loggedInPref);
       if (localUsername) setAuthUsername(localUsername);
       if (localPassword) setAuthPassword(localPassword);
 
@@ -179,6 +253,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.error('Failed to parse or migrate local projects', e);
           // Parse error on existing data — keep empty rather than overwriting with seeds
+          recordLoadIssue(
+            'srphs_projects_p2',
+            'Grading projects',
+            e,
+            'Class records and scores are still on this device but cannot be read, so the workspace is running empty. Restore a backup before entering grades so the unreadable copy is not overwritten.'
+          );
           setProjects([]);
         }
       } else {
@@ -189,20 +269,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // ── Settings: try localStorage → AppData backup → defaults ───────
       const localSettings = await persistLoad('srphs_settings_p2');
+      let resolvedSettings: GlobalSettings | null = null;
       if (localSettings) {
-        // Merge defaults UNDER saved data so new default fields (e.g. googleDriveLink)
-        // are automatically available for existing users on update.
-        const saved = JSON.parse(localSettings) as GlobalSettings;
-        const merged: GlobalSettings = { ...DEFAULT_GLOBAL_SETTINGS, ...saved };
-        setGlobalSettings(merged);
+        try {
+          // Merge defaults UNDER saved data so new default fields (e.g. googleDriveLink)
+          // are automatically available for existing users on update.
+          const saved = JSON.parse(localSettings) as GlobalSettings;
+          resolvedSettings = { ...DEFAULT_GLOBAL_SETTINGS, ...saved };
+          setGlobalSettings(resolvedSettings);
+        } catch (e) {
+          console.error('Failed to parse local settings', e);
+          recordLoadIssue(
+            'srphs_settings_p2',
+            'System Settings',
+            e,
+            'School details, assessment weights, and credentials fell back to defaults for this session. The unreadable copy stays on disk until settings are saved again.'
+          );
+          setGlobalSettings(DEFAULT_GLOBAL_SETTINGS);
+        }
       } else {
         setGlobalSettings(DEFAULT_GLOBAL_SETTINGS);
         await persistSave('srphs_settings_p2', JSON.stringify(DEFAULT_GLOBAL_SETTINGS));
       }
 
 
-      if (localDarkMode) {
-        setDarkMode(JSON.parse(localDarkMode));
+      const darkModePref = parseBooleanPreference(localDarkMode, 'srphs_dark_mode', 'Dark mode preference');
+      if (darkModePref !== null) {
+        setDarkMode(darkModePref);
       }
 
       if (localWorkspace === 'SHS') {
@@ -229,7 +322,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             return cls;
           });
           setAdviserClasses(migrated);
-        } catch {}
+        } catch (e) {
+          console.error('Failed to parse adviser classes', e);
+          recordLoadIssue(
+            'srphs_adviser_classes',
+            'Adviser Portal data',
+            e,
+            'Advisory classes, imported grades, and attendance are still on this device but cannot be read. Restore a backup before editing adviser records so the unreadable copy is not overwritten.'
+          );
+        }
       }
 
       // ── One-time: create AppData backups for existing users upgrading ─
@@ -240,12 +341,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const now = new Date();
       const isResetSeason = now.getMonth() === 3 && now.getDate() >= 30; // April = month 3
       const lastResetSY = localStorage.getItem('srphs_yearly_reset_sy');
-      const rawSettings = localStorage.getItem('srphs_settings_p2');
-      const currentSY: string = rawSettings
-        ? (JSON.parse(rawSettings) as GlobalSettings).activeSchoolYear ?? 'Unknown'
-        : DEFAULT_GLOBAL_SETTINGS.activeSchoolYear ?? 'Unknown';
+      const currentSY: string = resolvedSettings?.activeSchoolYear ?? DEFAULT_GLOBAL_SETTINGS.activeSchoolYear ?? 'Unknown';
       if (isResetSeason && lastResetSY !== currentSY) {
         setYearlyResetDue(true);
+      }
+
+      // ── Surface any saved-data corruption to the UI ───────────────────
+      if (loadIssues.length > 0) {
+        console.warn(`[integrity] ${loadIssues.length} saved-data issue(s) detected at startup.`);
+        setStorageIssues(loadIssues);
       }
 
       // ── Register AutoSave callback to persist projects to AppData ────
@@ -268,6 +372,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     safeSetItem('srphs_dark_mode', JSON.stringify(darkMode));
   }, [darkMode]);
+
+  // A full localStorage quota used to fail silently; tell the adviser once per
+  // session so they can export a backup and run the storage cleanup.
+  useEffect(() => {
+    let warned = false;
+    const handleStorageFull = () => {
+      if (warned) return;
+      warned = true;
+      globalToast.error(
+        'The app could not save because browser storage is full. Export a backup in System Settings, then run Free up space.',
+        'Storage Full'
+      );
+    };
+    window.addEventListener(STORAGE_FULL_EVENT, handleStorageFull);
+    return () => window.removeEventListener(STORAGE_FULL_EVENT, handleStorageFull);
+  }, []);
 
   const setSidebarCollapsed = (collapsed: boolean) => {
     setSidebarCollapsedState(collapsed);
@@ -1232,6 +1352,83 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  /**
+   * Frees localStorage space used by logo images:
+   *  - downscales the System Settings logos and any distinct class logos,
+   *  - drops class copies that are identical to the System Settings logos
+   *    (every screen already falls back to the global copy).
+   * Grades, attendance, overrides and audit logs are not touched.
+   */
+  const compactStorage = async (): Promise<StorageCompactionResult> => {
+    const beforeSettings = JSON.stringify(globalSettings);
+    const beforeClasses = JSON.stringify(adviserClasses);
+    const beforeBytes = textByteLength(beforeSettings) + textByteLength(beforeClasses);
+
+    let compressedLogos = 0;
+
+    const nextSchoolLogo = globalSettings.schoolLogoBase64
+      ? await compressLogoDataUrl(globalSettings.schoolLogoBase64)
+      : globalSettings.schoolLogoBase64;
+    const nextDepedLogo = globalSettings.depedLogoBase64
+      ? await compressLogoDataUrl(globalSettings.depedLogoBase64)
+      : globalSettings.depedLogoBase64;
+    if (nextSchoolLogo !== globalSettings.schoolLogoBase64) compressedLogos++;
+    if (nextDepedLogo !== globalSettings.depedLogoBase64) compressedLogos++;
+
+    const nextSettings: GlobalSettings = {
+      ...globalSettings,
+      schoolLogoBase64: nextSchoolLogo,
+      depedLogoBase64: nextDepedLogo,
+    };
+
+    const firstPass = stripDuplicateClassLogos(adviserClasses, nextSettings);
+    const compressedClasses: AdviserClass[] = [];
+
+    for (const cls of firstPass.classes) {
+      let next = cls;
+      if (cls.schoolLogoBase64) {
+        const compressed = await compressLogoDataUrl(cls.schoolLogoBase64);
+        if (compressed !== cls.schoolLogoBase64) {
+          next = { ...next, schoolLogoBase64: compressed };
+          compressedLogos++;
+        }
+      }
+      if (cls.depedLogoBase64) {
+        const compressed = await compressLogoDataUrl(cls.depedLogoBase64);
+        if (compressed !== cls.depedLogoBase64) {
+          next = { ...next, depedLogoBase64: compressed };
+          compressedLogos++;
+        }
+      }
+      compressedClasses.push(next);
+    }
+
+    // Compression can make a class copy match the (also compressed) global logo.
+    const finalPass = stripDuplicateClassLogos(compressedClasses, nextSettings);
+    const removedLogoCopies = firstPass.removed + finalPass.removed;
+
+    const afterSettings = JSON.stringify(nextSettings);
+    const afterClasses = JSON.stringify(finalPass.classes);
+    const afterBytes = textByteLength(afterSettings) + textByteLength(afterClasses);
+
+    if (afterSettings !== beforeSettings) {
+      updateGlobalSettings(nextSettings);
+    }
+    if (afterClasses !== beforeClasses) {
+      persistAdviserClasses(finalPass.classes);
+    }
+
+    return {
+      beforeBytes,
+      afterBytes,
+      savedBytes: Math.max(0, beforeBytes - afterBytes),
+      compressedLogos,
+      removedLogoCopies,
+      schoolLogoBase64: nextSchoolLogo,
+      depedLogoBase64: nextDepedLogo,
+    };
+  };
+
   const setActiveAdviserClass = (id: string | null) => {
     updateGlobalSettings({ activeAdviserClassId: id ?? undefined });
   };
@@ -1261,6 +1458,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           : g
       )
     }));
+  };
+
+  const finalizeQuarter = (
+    classId: string,
+    quarterKey: string,
+    timeframes: Record<string, 'Whole Year' | 'One Semester'>
+  ) => {
+    updateAdviserClass(classId, cls => finalizeQuarterOnClass(cls, quarterKey, timeframes).adviserClass);
+  };
+
+  const reopenQuarter = (classId: string, quarterKey: string) => {
+    updateAdviserClass(classId, cls => reopenQuarterOnClass(cls, quarterKey));
   };
 
   const deleteImportedSubject = (classId: string, subjectUID: string, quarterKey: string) => {
@@ -1453,77 +1662,47 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const renameSubjectInAdviserClass = (classId: string, oldSubjectName: string, newSubjectName: string) => {
+  const renameSubjectInAdviserClass = (
+    classId: string,
+    oldSubjectName: string,
+    newSubjectName: string,
+    options?: { subjectUID?: string }
+  ) => {
     const trimmedOld = oldSubjectName.trim();
     const trimmedNew = newSubjectName.trim();
     if (!trimmedNew || trimmedOld === trimmedNew) return;
 
-    updateAdviserClass(classId, cls => {
-      // 1. Rename in importedGrades
-      const updatedGrades = cls.importedGrades.map(g => {
-        let updatedG = { ...g };
-        if (g.subjectName === trimmedOld) {
-          updatedG.subjectName = trimmedNew;
-        }
-        if (g.languageRawGrades && g.languageRawGrades[trimmedOld] !== undefined) {
-          const raw = { ...g.languageRawGrades };
-          raw[trimmedNew] = raw[trimmedOld];
-          delete raw[trimmedOld];
-          updatedG.languageRawGrades = raw;
-        }
-        return updatedG;
-      });
+    updateAdviserClass(classId, cls =>
+      renameSubjectOnClass(cls, trimmedOld, trimmedNew, options)
+    );
+  };
 
-      // 2. Rename in subjectOrder - but if subjectOrder is empty, first
-      //    materialise it from defaults + imported names so the rename sticks.
-      //    Without this, buildGradeMatrix falls back to defaultStandardSubjects
-      //    which still use the old name and look up grades that no longer exist.
-      const defaultStdSubjects = cls.workspace === 'JHS'
-        ? ['English', 'Filipino', 'Mathematics', 'Science', 'AP', 'MAPEH', 'Values Education', 'TLE']
-        : [];
-      const importedNames = Array.from(new Set(cls.importedGrades.map(g => g.subjectName)));
-      const langLabels = (cls.languageGroups || []).map(lg => lg.label);
-      const existingOrder = (cls.subjectOrder && cls.subjectOrder.length > 0)
-        ? cls.subjectOrder
-        : defaultStdSubjects;
-      const materializedOrder = Array.from(new Set([
-        ...existingOrder,
-        ...importedNames.filter(s => !existingOrder.includes(s)),
-        ...langLabels.filter(s => !existingOrder.includes(s))
-      ]));
+  const renameImportedSubjectRecords = (
+    classId: string,
+    renames: Array<{ subjectUID: string; quarterKey: string; subjectName: string; newName: string }>
+  ) => {
+    if (renames.length === 0) return;
+    const newNameByKey = new Map(
+      renames.map(r => [`${r.subjectUID}|${r.quarterKey}|${r.subjectName}`, r.newName])
+    );
+    updateAdviserClass(classId, cls => ({
+      ...cls,
+      importedGrades: cls.importedGrades.map(g => {
+        const newName = newNameByKey.get(`${g.subjectUID}|${g.quarterKey}|${g.subjectName}`);
+        return newName && newName !== g.subjectName ? { ...g, subjectName: newName } : g;
+      })
+    }));
+  };
 
-      // Now apply the rename on the materialized order.
-      const updatedSubjectOrder = materializedOrder.map(s => s === trimmedOld ? trimmedNew : s);
+  const deleteSubjectFromAdviserClass = (
+    classId: string,
+    subjectName: string,
+    options?: { subjectUID?: string }
+  ) => {
+    const trimmed = subjectName.trim();
+    if (!trimmed) return;
 
-      // 3. Rename in languageGroups if present
-      const updatedLanguageGroups = (cls.languageGroups || []).map(lg => {
-        let label = lg.label === trimmedOld ? trimmedNew : lg.label;
-        let subjects = lg.subjects.map(s => s === trimmedOld ? trimmedNew : s);
-        return { label, subjects };
-      });
-
-      // 4. Log the audit entry
-      const logEntry: OverrideLogEntry = {
-        id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        timestamp: new Date().toISOString(),
-        adviserName: cls.adviserName,
-        studentLRN: 'ALL',
-        studentName: 'CLASS',
-        subjectName: trimmedNew,
-        action: 'Subject Renamed',
-        previousValue: trimmedOld,
-        newValue: trimmedNew,
-        reason: `Adviser renamed subject from "${trimmedOld}" to "${trimmedNew}"`
-      };
-
-      return {
-        ...cls,
-        importedGrades: updatedGrades,
-        subjectOrder: updatedSubjectOrder,
-        languageGroups: updatedLanguageGroups,
-        overrideLog: [logEntry, ...(cls.overrideLog || [])]
-      };
-    });
+    updateAdviserClass(classId, cls => deleteSubjectOnClass(cls, trimmed, options));
   };
 
   return (
@@ -1595,11 +1774,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       adviserClasses,
       saveAdviserClass,
       updateAdviserClass,
+      compactStorage,
+      storageIssues,
       deleteAdviserClass,
       setActiveAdviserClass,
       importSubjectGrades,
       replaceSubjectGrades,
       lockSubjectGrades,
+      finalizeQuarter,
+      reopenQuarter,
       deleteImportedSubject,
       setManualPromotionStatus,
       setObservedValue,
@@ -1607,6 +1790,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       addOverrideLogEntry,
       overrideStudentGrade,
       renameSubjectInAdviserClass,
+      deleteSubjectFromAdviserClass,
+      renameImportedSubjectRecords,
     }}>
       {children}
     </AppContext.Provider>

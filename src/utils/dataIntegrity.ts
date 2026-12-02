@@ -1,7 +1,26 @@
 import { Project, AdviserClass } from '../types';
 
 export type IssueSeverity = 'critical' | 'warning' | 'info';
-export type IssueCategory = 'scores' | 'students' | 'assessments' | 'adviser' | 'attendance';
+export type IssueCategory = 'scores' | 'students' | 'assessments' | 'adviser' | 'attendance' | 'storage';
+
+/**
+ * A problem found while reading saved data at startup (invalid JSON in
+ * localStorage / AppData). These are recorded by AppContext and folded into
+ * the integrity report so the blocking corruption dialog can surface them.
+ */
+export interface StorageLoadIssue {
+  /** localStorage key that could not be read. */
+  key: string;
+  /** Friendly name shown to the user, e.g. "Grading projects". */
+  label: string;
+  /** Raw parser error detail. */
+  message: string;
+  /** What this means for the user's records, in plain language. */
+  consequence: string;
+  /** Critical issues trigger the blocking popup; info issues are shown quietly. */
+  severity: 'critical' | 'info';
+  detectedAt: string;
+}
 
 export interface IntegrityIssue {
   id: string;
@@ -23,11 +42,28 @@ export interface IntegrityReport {
   isHealthy: boolean;
 }
 
+export function storageIssuesToIntegrityIssues(storageIssues: StorageLoadIssue[] = []): IntegrityIssue[] {
+  return storageIssues.map((issue, index) => ({
+    id: `storage-${issue.key}-${index}`,
+    severity: issue.severity,
+    category: 'storage',
+    title: issue.severity === 'critical'
+      ? `Unreadable saved data: ${issue.label}`
+      : `Unreadable preference: ${issue.label}`,
+    description: `${issue.message} ${issue.consequence}`,
+    location: 'Offline database',
+    fixSuggestion: issue.severity === 'critical'
+      ? 'Restore a recent backup in System Settings (Backup & Restore), then reload the app. Avoid adding or editing records until the data is restored.'
+      : 'This preference will be saved again automatically the next time it changes.',
+  }));
+}
+
 export function runDataIntegrityCheck(
   projects: Project[] = [],
-  adviserClasses: AdviserClass[] = []
+  adviserClasses: AdviserClass[] = [],
+  storageIssues: StorageLoadIssue[] = []
 ): IntegrityReport {
-  const issues: IntegrityIssue[] = [];
+  const issues: IntegrityIssue[] = storageIssuesToIntegrityIssues(storageIssues);
 
   // 1. Audit Projects (Teacher Grading Hub)
   projects.forEach((project) => {
@@ -156,6 +192,21 @@ export function runDataIntegrityCheck(
     }
   });
 
+  // LRN → learner name from teacher class rosters. Used to name a learner
+  // whose LRN was imported but is missing from an advisory Masterlist.
+  const projectRosterByLrn = new Map<string, { name: string; location: string }>();
+  projects.forEach((project) => {
+    project.students?.forEach((student) => {
+      const key = student.lrn?.trim();
+      if (key && !projectRosterByLrn.has(key)) {
+        projectRosterByLrn.set(key, {
+          name: student.name,
+          location: `${project.subject || 'Subject'} (${project.gradeLevel || ''} - ${project.section || ''})`,
+        });
+      }
+    });
+  });
+
   // 2. Audit Adviser Classes
   adviserClasses.forEach((adviserClass) => {
     const classLoc = `Advisory ${adviserClass.gradeLevel || ''} - ${adviserClass.section || ''} (${adviserClass.schoolYear || ''})`;
@@ -225,13 +276,34 @@ export function runDataIntegrityCheck(
         }
 
         // Check if student exists in adviser student list
-        if (!advLrnSet.has(lrn.trim())) {
+        const trimmedLrn = lrn.trim();
+        if (!advLrnSet.has(trimmedLrn)) {
+          // Name the learner from whichever source still knows them: the
+          // imported file itself, another advisory class, or a teacher roster.
+          const importedName = imported.studentNames?.[lrn] ?? imported.studentNames?.[trimmedLrn];
+          const otherClassStudent = adviserClasses
+            .filter((other) => other.id !== adviserClass.id)
+            .map((other) => ({
+              student: other.students?.find((s) => s.lrn?.trim() === trimmedLrn),
+              label: `${other.gradeLevel || ''} - ${other.section || ''}`.replace(/^ - | - $/g, ''),
+            }))
+            .find((entry) => entry.student);
+          const projectMatch = projectRosterByLrn.get(trimmedLrn);
+
+          const ownerName = importedName || otherClassStudent?.student?.name || projectMatch?.name || '';
+          const namePart = ownerName ? ` (${ownerName})` : '';
+          const hint = otherClassStudent
+            ? ` That LRN is listed in Advisory ${otherClassStudent.label} — confirm the learner belongs in this section.`
+            : projectMatch
+              ? ` That LRN is enrolled in ${projectMatch.location} — add the learner to this Masterlist or correct the LRN.`
+              : '';
+
           issues.push({
             id: `adv-unlinked-grade-${adviserClass.id}-${imported.subjectUID}-${lrn}`,
             severity: 'info',
             category: 'adviser',
-            title: 'Grade for Unlisted Student',
-            description: `Imported grade found for LRN ${lrn}, but student is not in the Advisory Masterlist.`,
+            title: ownerName ? `Grade for Unlisted Student — ${ownerName}` : 'Grade for Unlisted Student',
+            description: `Imported grade found for LRN ${lrn}${namePart}, but the student is not in the Advisory Masterlist.${hint}`,
             location: impLoc,
             fixSuggestion: 'Add the student to the Advisory Masterlist or re-import the subject.'
           });

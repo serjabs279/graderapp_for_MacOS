@@ -2,6 +2,14 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../../context/AppContext';
 import { AdviserClass, ImportedSubjectGrades, OverrideLogEntry } from '../../../types';
 import { getQuarterKeys } from '../../../utils/adviserUtils';
+import {
+  buildDirectEntryRecords,
+  getBlockingQuarter,
+  getDefaultTimeframes,
+  hasStoredTimeframes,
+  isQuarterFinalized,
+  validateNewDirectEntry,
+} from '../../../utils/adviser/quarterFinalization';
 import { globalToast } from '../../../context/ToastContext';
 import {
   PenTool,
@@ -29,7 +37,9 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     addOverrideLogEntry,
     importSubjectGrades,
     replaceSubjectGrades,
-    lockSubjectGrades
+    lockSubjectGrades,
+    reopenQuarter,
+    finalizeQuarter
   } = useApp();
 
   const quarterKeys = getQuarterKeys(adviserClass.workspace);
@@ -38,6 +48,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState('');
   const [newTeacherName, setNewTeacherName] = useState('');
+  const [newQuarter, setNewQuarter] = useState(quarterKeys[0] || '');
   const [createError, setCreateError] = useState('');
 
   // Selected Direct Entry subject and quarter
@@ -67,6 +78,25 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     ) || null;
   }, [adviserClass.importedGrades, selectedSubject, selectedQuarter]);
 
+  // SHS subjects live in the quarter they were created for; JHS keeps all four.
+  const subjectQuarters = useMemo(() => {
+    if (adviserClass.workspace !== 'SHS' || !selectedSubject) return quarterKeys;
+    const owned = new Set(
+      adviserClass.importedGrades
+        .filter(g => g.subjectName === selectedSubject)
+        .map(g => g.quarterKey)
+    );
+    const filtered = quarterKeys.filter(q => owned.has(q));
+    return filtered.length > 0 ? filtered : quarterKeys;
+  }, [adviserClass.importedGrades, adviserClass.workspace, selectedSubject, quarterKeys]);
+
+  React.useEffect(() => {
+    if (adviserClass.workspace === 'SHS' && !subjectQuarters.includes(selectedQuarter)) {
+      setSelectedQuarter(subjectQuarters[0] || quarterKeys[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subjectQuarters, selectedQuarter, adviserClass.workspace]);
+
   // Sync inputs whenever selectedSubject, selectedQuarter, or record changes
   React.useEffect(() => {
     if (selectedSubject && !directSubjects.includes(selectedSubject) && directSubjects.length > 0) {
@@ -93,35 +123,16 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
   }, [selectedSubject, selectedQuarter, currentRecord, adviserClass.students]);
 
   const handleCreateSubject = () => {
-    if (!newSubjectName.trim()) {
-      setCreateError('Please enter a subject title.');
+    const error = validateNewDirectEntry(adviserClass, newSubjectName, newQuarter);
+    if (error) {
+      setCreateError(error);
       return;
     }
 
     const trimmedName = newSubjectName.trim();
-    // Check if subject already exists
-    const exists = adviserClass.importedGrades.some(g => g.subjectName.toLowerCase() === trimmedName.toLowerCase()) ||
-      (adviserClass.subjectOrder && adviserClass.subjectOrder.includes(trimmedName));
-
-    if (exists) {
-      setCreateError(`A subject named "${trimmedName}" already exists in this advisory class.`);
-      return;
-    }
-
-    const newUID = `DIR-${adviserClass.schoolYear.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString().slice(-6)}`;
-
-    // Create default records for all quarters so it immediately appears in Grade Matrix and SF9
-    const newRecords: ImportedSubjectGrades[] = quarterKeys.map(qk => ({
-      subjectUID: `${newUID}-${qk.replace(/\s+/g, '')}`,
-      subjectName: trimmedName,
-      quarterKey: qk,
-      isLanguageGroup: false,
-      grades: {},
-      isLocked: false,
-      importedAt: new Date().toISOString(),
-      isDirectEntry: true,
-      directEntryTeacher: newTeacherName.trim() || 'Part-time Teacher'
-    }));
+    // SHS owns one quarter per direct-entry subject; JHS keeps all four.
+    const newRecords = buildDirectEntryRecords(adviserClass, trimmedName, newTeacherName, newQuarter);
+    const newUID = newRecords[0]?.subjectUID || `DIR-${Date.now().toString().slice(-6)}`;
 
     // Update AdviserClass atomically: add new subject to subjectOrder & add imported records
     updateAdviserClass(adviserClass.id, cls => {
@@ -137,7 +148,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
         studentName: 'ALL',
         subjectUID: newUID,
         subjectName: trimmedName,
-        quarterKey: 'All Quarters',
+        quarterKey: adviserClass.workspace === 'SHS' ? newQuarter : 'All Quarters',
         action: 'Direct Grade Entry Created',
         newValue: `Teacher: ${newTeacherName.trim() || 'Part-time'}`,
         reason: 'Created Direct Grade Entry subject'
@@ -152,11 +163,17 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     });
 
     setSelectedSubject(trimmedName);
+    if (adviserClass.workspace === 'SHS') setSelectedQuarter(newQuarter);
     setShowCreateModal(false);
     setNewSubjectName('');
     setNewTeacherName('');
     setCreateError('');
-    globalToast.success(`Subject "${trimmedName}" created and added to Class Grade Matrix.`, 'Direct Entry Subject Created');
+    globalToast.success(
+      adviserClass.workspace === 'SHS'
+        ? `Subject "${trimmedName}" created in ${newQuarter}. Finalize that quarter when its timeframes are ready.`
+        : `Subject "${trimmedName}" created and added to Class Grade Matrix.`,
+      'Direct Entry Subject Created'
+    );
   };
 
   const handleGradeChange = (lrn: string, value: string) => {
@@ -167,8 +184,32 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     setHasUnsavedChanges(true);
   };
 
+  const openCreateModal = () => {
+    setNewQuarter(adviserClass.workspace === 'SHS' ? selectedQuarter : quarterKeys[0]);
+    setCreateError('');
+    setShowCreateModal(true);
+  };
+
   const handleSaveGrades = () => {
     if (!selectedSubject) return;
+
+    if (adviserClass.workspace === 'SHS') {
+      if (!currentRecord) {
+        globalToast.error(
+          `"${selectedSubject}" does not belong to ${selectedQuarter}. Use Create Direct Subject to add it to that quarter.`,
+          'No Record In This Quarter'
+        );
+        return;
+      }
+      const blocking = getBlockingQuarter(adviserClass, selectedQuarter);
+      if (blocking) {
+        globalToast.error(
+          `Finalize ${blocking} in the Import Grades tab before editing ${selectedQuarter}.`,
+          'Finalize the Earlier Quarter First'
+        );
+        return;
+      }
+    }
 
     if (currentRecord?.isLocked) {
       globalToast.error(`"${selectedSubject}" for ${selectedQuarter} is locked. Please unlock it to make adjustments.`, 'Subject Locked');
@@ -197,10 +238,15 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
       quarterKey: selectedQuarter,
       isLanguageGroup: false,
       grades: updatedGradesMap,
+      studentNames: currentRecord?.studentNames
+        ?? Object.fromEntries(adviserClass.students.map(st => [st.lrn, st.name])),
       isLocked: currentRecord ? currentRecord.isLocked : false,
       importedAt: new Date().toISOString(),
       isDirectEntry: true,
-      directEntryTeacher: currentRecord?.directEntryTeacher || 'Part-time Teacher'
+      directEntryTeacher: currentRecord?.directEntryTeacher || 'Part-time Teacher',
+      // Keep the timeframe chosen at finalization; dropping it here would make
+      // the reopened quarter look like it was never finalized.
+      subjectDuration: currentRecord?.subjectDuration
     };
 
     if (currentRecord) {
@@ -208,6 +254,12 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     } else {
       importSubjectGrades(adviserClass.id, payload);
     }
+
+    // Mark the quarter as actively edited so the portal's finalize gate does
+    // not lock the adviser out of the quarter they are still encoding.
+    updateAdviserClass(adviserClass.id, cls => (
+      cls.editingQuarter === selectedQuarter ? cls : { ...cls, editingQuarter: selectedQuarter }
+    ));
 
     // Add Action Log Entry
     addOverrideLogEntry(adviserClass.id, {
@@ -228,6 +280,45 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
 
   const handleToggleLock = () => {
     if (!currentRecord) return;
+    const quarterKey = currentRecord.quarterKey;
+
+    // Unlocking anything in a finalized quarter reopens the quarter.
+    if (currentRecord.isLocked && isQuarterFinalized(adviserClass, quarterKey)) {
+      reopenQuarter(adviserClass.id, quarterKey);
+      globalToast.info(
+        `${quarterKey} was reopened for edits. Lock the quarter again when you are done; its timeframes are kept.`,
+        'Quarter Reopened'
+      );
+      return;
+    }
+
+    if (adviserClass.workspace === 'SHS') {
+      if (hasUnsavedChanges) {
+        globalToast.error(
+          'Save the entered grades before locking the quarter.',
+          'Unsaved Changes'
+        );
+        return;
+      }
+      // A quarter that was finalized before still remembers its timeframes, so
+      // locking it again finalizes it here instead of sending the adviser back
+      // to Import Grades just to restore the lock.
+      if (hasStoredTimeframes(adviserClass, quarterKey)) {
+        finalizeQuarter(adviserClass.id, quarterKey, getDefaultTimeframes(adviserClass, quarterKey));
+        globalToast.success(
+          `${quarterKey} was finalized and locked with its stored subject timeframes.`,
+          'Quarter Finalized'
+        );
+        return;
+      }
+      globalToast.info(
+        `Finalize ${quarterKey} once in the Import Grades tab to confirm its subject timeframes. After that, locking it here finalizes it automatically.`,
+        'Confirm Timeframes First'
+      );
+      return;
+    }
+
+    // JHS has no quarter finalization; keep the per-subject lock toggle.
     const nextLock = !currentRecord.isLocked;
     lockSubjectGrades(adviserClass.id, currentRecord.subjectUID, currentRecord.quarterKey, nextLock);
     addOverrideLogEntry(adviserClass.id, {
@@ -257,7 +348,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
         </div>
 
         <button
-          onClick={() => setShowCreateModal(true)}
+          onClick={openCreateModal}
           className="adviser-button-primary"
         >
           <Plus className="h-4 w-4" /> Create Direct Subject
@@ -276,7 +367,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
             </p>
           </div>
           <button
-            onClick={() => setShowCreateModal(true)}
+            onClick={openCreateModal}
             className="adviser-button-primary"
           >
             <Plus className="h-4 w-4" /> Create Direct Subject
@@ -307,7 +398,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
                   onChange={e => setSelectedQuarter(e.target.value)}
                   className="ui-field"
                 >
-                  {quarterKeys.map(qk => (
+                  {subjectQuarters.map(qk => (
                     <option key={qk} value={qk}>{qk}</option>
                   ))}
                 </select>
@@ -354,7 +445,9 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
                     } `}
                   >
                     {currentRecord.isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                    {currentRecord.isLocked ? 'Unlock Quarter' : 'Lock Quarter'}
+                    {adviserClass.workspace === 'SHS'
+                      ? (currentRecord.isLocked ? 'Unlock Quarter' : 'Lock Quarter')
+                      : (currentRecord.isLocked ? 'Unlock Subject' : 'Lock Subject')}
                   </button>
                 )}
 
@@ -454,6 +547,25 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" /> {createError}
                 </div>
               )}
+
+              <div className="space-y-1.5">
+                <label className="ui-label">Quarter / Semester <span className="text-red-500">*</span></label>
+                <select
+                  value={newQuarter}
+                  onChange={e => setNewQuarter(e.target.value)}
+                  className="ui-field"
+                >
+                  {quarterKeys.map(qk => (
+                    <option key={qk} value={qk}>{qk}</option>
+                  ))}
+                </select>
+                {adviserClass.workspace === 'SHS' && (
+                  <p className="text-pretty text-xs text-slate-500 dark:text-slate-400">
+                    A quarter can hold several direct-entry subjects. Each one appears only in the quarter you
+                    pick, and you can finalize that quarter from Import Grades.
+                  </p>
+                )}
+              </div>
 
               <div className="space-y-1.5">
                 <label className="ui-label">Subject Name <span className="text-red-500">*</span></label>

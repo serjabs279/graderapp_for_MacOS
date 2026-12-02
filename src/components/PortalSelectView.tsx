@@ -26,6 +26,7 @@ export default function PortalSelectView() {
     globalSettings,
     projects,
     adviserClasses,
+    storageIssues,
     setActiveRoute,
     setWorkspaceMode,
     workspaceMode,
@@ -34,12 +35,34 @@ export default function PortalSelectView() {
   } = useApp();
 
   const [showIntegrityModal, setShowIntegrityModal] = useState(false);
+  const [integrityBlocking, setIntegrityBlocking] = useState(false);
+  const [integrityAutoShown, setIntegrityAutoShown] = useState(false);
   const [showGradingHubModal, setShowGradingHubModal] = useState(false);
 
-  // Quick live integrity status
+  // Quick live integrity status (includes unreadable saved data found at startup)
   const integrityResult = React.useMemo(() => {
-    return runDataIntegrityCheck(projects, adviserClasses);
-  }, [projects, adviserClasses]);
+    return runDataIntegrityCheck(projects, adviserClasses, storageIssues);
+  }, [projects, adviserClasses, storageIssues]);
+
+  // Corruption detected → bring the review dialog to the front automatically,
+  // once per session. It stays open until the user acknowledges it.
+  React.useEffect(() => {
+    if (!integrityAutoShown && integrityResult.criticalCount > 0) {
+      setIntegrityBlocking(true);
+      setShowIntegrityModal(true);
+      setIntegrityAutoShown(true);
+    }
+  }, [integrityAutoShown, integrityResult.criticalCount]);
+
+  const openIntegrityReport = () => {
+    setIntegrityBlocking(false);
+    setShowIntegrityModal(true);
+  };
+
+  const closeIntegrityReport = () => {
+    setShowIntegrityModal(false);
+    setIntegrityBlocking(false);
+  };
 
   // Total student counts across projects and adviser classes
   const totalStudentsInProjects = projects.reduce((acc, p) => acc + (p.students?.length || 0), 0);
@@ -175,7 +198,31 @@ export default function PortalSelectView() {
             </span>
             <span className="ui-badge tabular-nums">SY {globalSettings.activeSchoolYear || '2026-2027'}</span>
           </div>
-          <h1 id="portal-heading" className="ui-heading text-balance">Choose your workspace</h1>
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+            <h1 id="portal-heading" className="ui-heading text-balance">Choose your workspace</h1>
+            <button
+              type="button"
+              onClick={openIntegrityReport}
+              className={`ui-button shrink-0 tabular-nums transition-shadow ${
+                integrityResult.criticalCount > 0
+                  ? 'border-red-300 bg-red-50 text-red-800 shadow-[0_0_0_1px_rgba(248,113,113,0.35),0_0_20px_rgba(239,68,68,0.35)] hover:bg-red-100 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200 dark:shadow-[0_0_0_1px_rgba(248,113,113,0.3),0_0_22px_rgba(248,113,113,0.28)]'
+                  : integrityResult.warningCount > 0
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 shadow-[0_0_0_1px_rgba(251,191,36,0.4),0_0_20px_rgba(245,158,11,0.32)] hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200 dark:shadow-[0_0_0_1px_rgba(251,191,36,0.3),0_0_22px_rgba(251,146,60,0.28)]'
+                    : ''
+              }`}
+              title="Inspect Data Health & Integrity Status"
+              aria-haspopup="dialog"
+            >
+              {integrityResult.criticalCount > 0 ? (
+                <ShieldAlert className="size-4 shrink-0 text-red-700 dark:text-red-400" aria-hidden="true" />
+              ) : integrityResult.warningCount > 0 ? (
+                <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              )}
+              <span>{integrityResult.criticalCount > 0 ? `${integrityResult.criticalCount} Corruption ${integrityResult.criticalCount === 1 ? 'Issue' : 'Issues'}` : integrityResult.warningCount > 0 ? `${integrityResult.warningCount} ${integrityResult.warningCount === 1 ? 'Warning' : 'Warnings'}` : 'Data Healthy'}</span>
+            </button>
+          </div>
           <p className="ui-description">Welcome to the SRPHSI Unified Grading System. Manage subject class records or bring your advisory class grades together.</p>
         </section>
 
@@ -236,25 +283,7 @@ export default function PortalSelectView() {
         </section>
 
         <section className="space-y-4" aria-labelledby="portal-utilities-heading">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="portal-utilities-heading" className="ui-section-title text-balance">Tools & system health</h2>
-            <button
-              type="button"
-              onClick={() => setShowIntegrityModal(true)}
-              className="ui-button tabular-nums"
-              title="Inspect Data Health & Integrity Status"
-              aria-haspopup="dialog"
-            >
-              {integrityResult.criticalCount > 0 ? (
-                <ShieldAlert className="size-4 shrink-0 text-red-700 dark:text-red-400" aria-hidden="true" />
-              ) : integrityResult.warningCount > 0 ? (
-                <AlertTriangle className="size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
-              ) : (
-                <ShieldCheck className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-              )}
-              <span>{integrityResult.criticalCount > 0 ? `${integrityResult.criticalCount} Corruption Issues` : integrityResult.warningCount > 0 ? `${integrityResult.warningCount} Warnings` : 'Data Healthy'}</span>
-            </button>
-          </div>
+          <h2 id="portal-utilities-heading" className="ui-section-title text-balance">Tools & system health</h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <button
               id="portal-card-settings"
@@ -299,7 +328,7 @@ export default function PortalSelectView() {
                   <p className="mt-1 text-pretty text-xs text-slate-500 dark:text-slate-400">Browser LocalStorage usage by category. Estimated capacity: {storageStats.formattedQuota}.</p>
                 </div>
               </div>
-              <button type="button" onClick={() => setShowIntegrityModal(true)} className="ui-button shrink-0 self-start" title="Open Health Diagnostics" aria-haspopup="dialog">
+              <button type="button" onClick={openIntegrityReport} className="ui-button shrink-0 self-start" title="Open Health Diagnostics" aria-haspopup="dialog">
                 <Activity className="size-4" aria-hidden="true" /> Health Diagnostics
               </button>
             </div>
@@ -379,7 +408,7 @@ export default function PortalSelectView() {
         </div>
       </footer>
 
-      <DataIntegrityModal isOpen={showIntegrityModal} onClose={() => setShowIntegrityModal(false)} />
+      <DataIntegrityModal isOpen={showIntegrityModal} onClose={closeIntegrityReport} blocking={integrityBlocking} />
 
       {showGradingHubModal && (
         <dialog

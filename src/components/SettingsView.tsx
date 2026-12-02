@@ -18,6 +18,7 @@ import {
   FileUp,
   Languages,
   Archive,
+  HardDrive,
   X,
   Bug,
   Terminal,
@@ -30,6 +31,8 @@ import DevErrorLogModal from './DevErrorLogModal';
 import DangerConfirmModal, { TypeToConfirmField } from './DangerConfirmModal';
 import { errorLogger } from '../utils/errorLogger';
 import { exportFile } from '../utils/fileExportAdapter';
+import { compressLogoDataUrl, textByteLength } from '../utils/imageOptimization';
+import { largestAdviserClasses } from '../utils/adviser/logoStorage';
 
 export default function SettingsView() {
   const {
@@ -43,6 +46,8 @@ export default function SettingsView() {
     authUsername,
     authPassword,
     updateCredentials,
+    adviserClasses,
+    compactStorage,
     setActiveRoute
   } = useApp();
 
@@ -84,6 +89,105 @@ export default function SettingsView() {
   const [showRestoreModal, setShowRestoreModal] = useState(false);
   const [restoreSuccess, setRestoreSuccess] = useState(false);
   const [restoreConfirmText, setRestoreConfirmText] = useState('');
+
+  // Storage cleanup (logo compression + duplicate class logo copies)
+  const [showCleanupConfirm, setShowCleanupConfirm] = useState(false);
+  const [cleanupRunning, setCleanupRunning] = useState(false);
+
+  const formatBytes = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  const storageSnapshot = React.useMemo(() => {
+    const quotaBytes = 5 * 1024 * 1024;
+    let totalBytes = 0;
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        totalBytes += textByteLength(key) + textByteLength(localStorage.getItem(key));
+      }
+    } catch {
+      totalBytes = 0;
+    }
+
+    const adviserBytes = textByteLength(localStorage.getItem('srphs_adviser_classes'));
+    const settingsBytes = textByteLength(localStorage.getItem('srphs_settings_p2'));
+    const settingsLogoBytes =
+      textByteLength(globalSettings.schoolLogoBase64) + textByteLength(globalSettings.depedLogoBase64);
+
+    let classLogoBytes = 0;
+    let classLogoCopies = 0;
+    let duplicateLogoBytes = 0;
+    let duplicateLogoCopies = 0;
+    adviserClasses.forEach(cls => {
+      const pairs: Array<[string | undefined, string | undefined]> = [
+        [cls.schoolLogoBase64, globalSettings.schoolLogoBase64],
+        [cls.depedLogoBase64, globalSettings.depedLogoBase64],
+      ];
+      for (const [value, globalValue] of pairs) {
+        if (!value) continue;
+        classLogoCopies += 1;
+        classLogoBytes += textByteLength(value);
+        if (globalValue && value === globalValue) {
+          duplicateLogoCopies += 1;
+          duplicateLogoBytes += textByteLength(value);
+        }
+      }
+    });
+
+    return {
+      quotaBytes,
+      totalBytes,
+      adviserBytes,
+      settingsBytes,
+      settingsLogoBytes,
+      classLogoBytes,
+      classLogoCopies,
+      duplicateLogoBytes,
+      duplicateLogoCopies,
+      heaviest: largestAdviserClasses(adviserClasses, 3),
+      usagePercent: Math.min(100, Math.round((totalBytes / quotaBytes) * 1000) / 10),
+    };
+  }, [adviserClasses, globalSettings]);
+
+  const readLogoFile = (file: File, onReady: (dataUrl: string) => void) => {
+    const reader = new FileReader();
+    reader.onload = async (evt) => {
+      const raw = evt.target?.result as string;
+      if (!raw) return;
+      onReady(await compressLogoDataUrl(raw));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleStorageCleanup = async () => {
+    setShowCleanupConfirm(false);
+    setCleanupRunning(true);
+    try {
+      const result = await compactStorage();
+      if (result.schoolLogoBase64 !== undefined) setSchoolLogoBase64(result.schoolLogoBase64);
+      if (result.depedLogoBase64 !== undefined) setDepedLogoBase64(result.depedLogoBase64);
+      if (result.savedBytes > 0) {
+        globalToast.success(
+          `Freed ${formatBytes(result.savedBytes)} of browser storage. Grades and records were not changed.`,
+          'Storage Cleaned'
+        );
+      } else {
+        globalToast.info(
+          'Stored logos are already small and no duplicate class copies were found.',
+          'Nothing to Clean'
+        );
+      }
+    } catch (err: any) {
+      console.error('Storage cleanup failed:', err);
+      globalToast.error(err?.message || 'Could not clean up storage.', 'Cleanup Failed');
+    } finally {
+      setCleanupRunning(false);
+    }
+  };
 
   // New states for custom credentials
   const [newUsername, setNewUsername] = useState(authUsername);
@@ -495,11 +599,7 @@ CREATE TABLE IF NOT EXISTS grading_projects (
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onload = (evt) => setSchoolLogoBase64(evt.target?.result as string);
-                            reader.readAsDataURL(file);
-                          }
+                          if (file) readLogoFile(file, setSchoolLogoBase64);
                         }}
                       />
                     </label>
@@ -528,11 +628,7 @@ CREATE TABLE IF NOT EXISTS grading_projects (
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onload = (evt) => setDepedLogoBase64(evt.target?.result as string);
-                            reader.readAsDataURL(file);
-                          }
+                          if (file) readLogoFile(file, setDepedLogoBase64);
                         }}
                       />
                     </label>
@@ -821,6 +917,76 @@ CREATE TABLE IF NOT EXISTS grading_projects (
                   <input type="file" accept=".json" onChange={handleArchiveUpload} className="hidden" />
                 </label>
               </div>
+            </div>
+
+            {/* Storage Cleanup Card */}
+            <div className="ui-panel min-w-0 p-4 sm:p-6 space-y-4">
+              <h3 className="ui-section-title flex items-start gap-2 [&>svg]:shrink-0">
+                <HardDrive className="h-5 w-5 text-amber-600" />
+                Storage Cleanup
+              </h3>
+              <p className="ui-description">
+                Logo images are usually the largest items in this device's offline storage. Cleaning them leaves grades,
+                rosters, attendance, and audit logs untouched.
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                  <span>
+                    {formatBytes(storageSnapshot.totalBytes)} of {formatBytes(storageSnapshot.quotaBytes)} used
+                  </span>
+                  <span className={storageSnapshot.usagePercent > 80 ? 'text-red-600 dark:text-red-400' : 'text-slate-500 dark:text-slate-400'}>
+                    {storageSnapshot.usagePercent}% full
+                  </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800" role="meter" aria-label="Offline storage used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={storageSnapshot.usagePercent}>
+                  <div
+                    className={`h-full rounded-full ${storageSnapshot.usagePercent > 80 ? 'bg-red-600' : storageSnapshot.usagePercent > 50 ? 'bg-amber-500' : 'bg-emerald-700'}`}
+                    style={{ width: `${Math.max(2, storageSnapshot.usagePercent)}%` }}
+                  />
+                </div>
+                <dl className="mt-3 grid grid-cols-1 gap-1.5 text-xs text-slate-600 dark:text-slate-400 sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>Logos in System Settings</dt>
+                    <dd className="tabular-nums font-medium text-slate-800 dark:text-slate-200">{formatBytes(storageSnapshot.settingsLogoBytes)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>Logo copies inside classes ({storageSnapshot.classLogoCopies})</dt>
+                    <dd className="tabular-nums font-medium text-slate-800 dark:text-slate-200">{formatBytes(storageSnapshot.classLogoBytes)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt>Duplicates of the System Settings logos</dt>
+                    <dd className="tabular-nums font-medium text-slate-800 dark:text-slate-200">{formatBytes(storageSnapshot.duplicateLogoBytes)}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              {storageSnapshot.heaviest.length > 0 && (
+                <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">Largest classes</p>
+                  <ul className="mt-1.5 space-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    {storageSnapshot.heaviest.map(cls => (
+                      <li key={cls.id} className="flex items-center justify-between gap-2">
+                        <span className="truncate">{cls.id.replace(/\|/g, ' · ')}</span>
+                        <span className="shrink-0 tabular-nums">{formatBytes(cls.bytes)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowCleanupConfirm(true)}
+                disabled={cleanupRunning}
+                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/20 dark:hover:bg-amber-950/40 text-amber-800 dark:text-amber-300 text-xs font-semibold rounded-xl transition-colors cursor-pointer border border-amber-200 dark:border-amber-900/50 disabled:cursor-wait disabled:opacity-60"
+              >
+                <Sparkles className="h-4 w-4" /> {cleanupRunning ? 'Cleaning…' : 'Free up space'}
+              </button>
+              <p className="text-pretty text-xs text-slate-500 dark:text-slate-400">
+                Shrinks stored logos to a print-friendly size and removes class logo copies that are identical to the
+                System Settings logos. Export a backup first if you want an extra copy.
+              </p>
             </div>
 
             {/* Academic Year Rollover Card */}
@@ -1204,6 +1370,29 @@ CREATE TABLE IF NOT EXISTS grading_projects (
         archive you downloaded is saved somewhere safe before proceeding.
         <span className="block mt-2 font-semibold text-pretty text-red-600 dark:text-red-400">
           This cannot be undone.
+        </span>
+      </DangerConfirmModal>
+
+      <DangerConfirmModal
+        isOpen={showCleanupConfirm}
+        title="Free Up Storage"
+        confirmLabel="Free up space"
+        onClose={() => setShowCleanupConfirm(false)}
+        onConfirm={handleStorageCleanup}
+      >
+        This shrinks the logos stored on this device to a print-friendly size
+        {storageSnapshot.duplicateLogoCopies > 0 && (
+          <>
+            {' '}and removes {storageSnapshot.duplicateLogoCopies} class logo
+            {storageSnapshot.duplicateLogoCopies === 1 ? ' copy' : ' copies'} that{' '}
+            {storageSnapshot.duplicateLogoCopies === 1 ? 'matches' : 'match'} the System Settings logos
+            ({formatBytes(storageSnapshot.duplicateLogoBytes)})
+          </>
+        )}
+        .
+        <span className="mt-2 block">
+          Grades, rosters, attendance, and audit logs are not deleted. Current usage is{' '}
+          {formatBytes(storageSnapshot.totalBytes)} of {formatBytes(storageSnapshot.quotaBytes)}.
         </span>
       </DangerConfirmModal>
 

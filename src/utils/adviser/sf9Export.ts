@@ -532,14 +532,14 @@ export function generateSF9(
         head: [sem1Head],
         body: sem1Body,
         theme: 'grid',
-        styles: { fontSize: 7.5, cellPadding: 1.8 },
-        headStyles: { fillColor: [226, 232, 240], textColor: [30, 41, 59], fontStyle: 'bold', halign: 'center', fontSize: 8 },
+        styles: { fontSize: 7.5, cellPadding: { top: 1.1, bottom: 1.1, left: 1.2, right: 1.2 } },
+        headStyles: { fillColor: [226, 232, 240], textColor: [30, 41, 59], fontStyle: 'bold', halign: 'center', fontSize: 8, cellPadding: { top: 2, bottom: 2, left: 1, right: 1 } },
         columnStyles: {
           0: { fontStyle: 'bold' },
-          1: { halign: 'center', cellWidth: 10 },
-          2: { halign: 'center', cellWidth: 10 },
+          1: { halign: 'center', cellWidth: 9 },
+          2: { halign: 'center', cellWidth: 9 },
           3: { halign: 'center', cellWidth: 18, fontStyle: 'bold' },
-          4: { halign: 'center', cellWidth: 16 }
+          4: { halign: 'center', cellWidth: 21 }
         },
         didParseCell: function (data: any) {
           if (data.section === 'body' && data.row.index === sem1Body.length - 1) {
@@ -596,14 +596,14 @@ export function generateSF9(
         head: [sem2Head],
         body: sem2Body,
         theme: 'grid',
-        styles: { fontSize: 7.5, cellPadding: 1.8 },
-        headStyles: { fillColor: [226, 232, 240], textColor: [30, 41, 59], fontStyle: 'bold', halign: 'center', fontSize: 8 },
+        styles: { fontSize: 7.5, cellPadding: { top: 1.1, bottom: 1.1, left: 1.2, right: 1.2 } },
+        headStyles: { fillColor: [226, 232, 240], textColor: [30, 41, 59], fontStyle: 'bold', halign: 'center', fontSize: 8, cellPadding: { top: 2, bottom: 2, left: 1, right: 1 } },
         columnStyles: {
           0: { fontStyle: 'bold' },
-          1: { halign: 'center', cellWidth: 10 },
-          2: { halign: 'center', cellWidth: 10 },
+          1: { halign: 'center', cellWidth: 9 },
+          2: { halign: 'center', cellWidth: 9 },
           3: { halign: 'center', cellWidth: 18, fontStyle: 'bold' },
-          4: { halign: 'center', cellWidth: 16 }
+          4: { halign: 'center', cellWidth: 21 }
         },
         didParseCell: function (data: any) {
           if (data.section === 'body' && data.row.index === sem2Body.length - 1) {

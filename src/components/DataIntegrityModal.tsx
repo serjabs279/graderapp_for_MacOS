@@ -6,18 +6,24 @@ import { ShieldAlert, ShieldCheck, AlertTriangle, Info, RefreshCw, X, CheckCircl
 interface DataIntegrityModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /**
+   * Alert mode: used when corruption is detected automatically at startup.
+   * The dialog cannot be dismissed by closing controls — the user must read
+   * the findings and press the single acknowledgement button.
+   */
+  blocking?: boolean;
 }
 
-export default function DataIntegrityModal({ isOpen, onClose }: DataIntegrityModalProps) {
-  const { projects, adviserClasses } = useApp();
+export default function DataIntegrityModal({ isOpen, onClose, blocking = false }: DataIntegrityModalProps) {
+  const { projects, adviserClasses, storageIssues } = useApp();
   const [filter, setFilter] = useState<'all' | IssueSeverity>('all');
   const [isScanning, setIsScanning] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
   const report = useMemo(() => {
     void refreshTrigger;
-    return runDataIntegrityCheck(projects, adviserClasses);
-  }, [projects, adviserClasses, refreshTrigger]);
+    return runDataIntegrityCheck(projects, adviserClasses, storageIssues);
+  }, [projects, adviserClasses, storageIssues, refreshTrigger]);
 
   if (!isOpen) return null;
 
@@ -36,18 +42,41 @@ export default function DataIntegrityModal({ isOpen, onClose }: DataIntegrityMod
 
   return (
     <div className="ui-dialog-overlay">
-      <section role="dialog" aria-modal="true" aria-labelledby="data-health-title" aria-describedby="data-health-description" className="ui-dialog max-w-3xl text-slate-900 dark:text-slate-100">
+      <section
+        role={blocking ? 'alertdialog' : 'dialog'}
+        aria-modal="true"
+        aria-labelledby="data-health-title"
+        aria-describedby="data-health-description"
+        className="ui-dialog max-w-3xl text-slate-900 dark:text-slate-100"
+      >
         <header className="ui-dialog-header items-start">
           <div className="min-w-0">
-            <h2 id="data-health-title" className="ui-section-title">Data Health & Corruption Monitor</h2>
-            <p id="data-health-description" className="ui-description">Audits all teacher assessments, scores, adviser matrix, and calculations.</p>
+            <h2 id="data-health-title" className="ui-section-title flex items-center gap-2">
+              {blocking && <ShieldAlert aria-hidden="true" className="size-5 shrink-0 text-red-600 dark:text-red-400" />}
+              {blocking ? 'Data Corruption Detected' : 'Data Health & Corruption Monitor'}
+            </h2>
+            <p id="data-health-description" className="ui-description">
+              {blocking
+                ? 'The app found problems while reading your saved records. Review them below before entering grades or adviser data.'
+                : 'Audits all teacher assessments, scores, adviser matrix, and calculations.'}
+            </p>
           </div>
-          <button type="button" onClick={onClose} className="ui-icon-button" aria-label="Close data health monitor">
-            <X aria-hidden="true" className="size-5" />
-          </button>
+          {!blocking && (
+            <button type="button" onClick={onClose} className="ui-icon-button" aria-label="Close data health monitor">
+              <X aria-hidden="true" className="size-5" />
+            </button>
+          )}
         </header>
 
         <div className="ui-dialog-body space-y-5">
+          {blocking && (
+            <div role="alert" className="ui-notice border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+              <ShieldAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+              <p className="text-pretty text-sm leading-relaxed">
+                Do not create or edit records until you have reviewed these findings. If saved data could not be read, restoring a recent backup in System Settings is safer than continuing to type over the unreadable copy.
+              </p>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="ui-badge">Real-time</span>
             <button type="button" onClick={handleManualRescan} disabled={isScanning} className="ui-button" title="Re-run Diagnostics">
@@ -127,7 +156,9 @@ export default function DataIntegrityModal({ isOpen, onClose }: DataIntegrityMod
           </p>
         </div>
         <footer className="ui-dialog-footer">
-          <button type="button" onClick={onClose} className="ui-button-primary">Dismiss</button>
+          <button type="button" onClick={onClose} className="ui-button-primary">
+            {blocking ? 'I have reviewed — continue' : 'Dismiss'}
+          </button>
         </footer>
       </section>
     </div>

@@ -181,7 +181,11 @@ export function buildSF10GradeMatrixJSON(
     }
 
     // Subjects
-    const subjectRecords: SF10SubjectRecord[] = row.subjects.map(subj => {
+    // Only subjects the learner actually has grades in; a section-mate's extra
+    // subject (TVL's ICT for a HUMSS learner, for example) is not his record.
+    const subjectRecords: SF10SubjectRecord[] = row.subjects
+      .filter(subj => Object.values(subj.quarters).some(v => v !== null))
+      .map(subj => {
       let actionTaken: SF10SubjectRecord['actionTaken'] = 'Incomplete';
       if (subj.finalGrade !== null && subj.finalGrade !== undefined) {
         actionTaken = subj.finalGrade >= passingGrade ? 'Passed' : 'Failed';
@@ -211,7 +215,7 @@ export function buildSF10GradeMatrixJSON(
       promotionAction = 'Promoted';
     } else if (row.promotionStatus === 'Retained') {
       promotionAction = 'Retained';
-    } else if (row.generalAverage !== null) {
+    } else if (row.generalAverage !== null && (row.pendingSubjects?.length ?? 0) === 0) {
       const hasFailedSubject = subjectRecords.some(s => s.actionTaken === 'Failed');
       promotionAction = (row.generalAverage >= passingGrade && !hasFailedSubject) ? 'Promoted' : 'Retained';
     }

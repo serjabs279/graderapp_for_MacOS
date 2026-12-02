@@ -26,8 +26,10 @@ export default function RankingsTab({ adviserClass, gradeMatrix }: Props) {
   // 1. Process rankings & statistics
   const studentsWithGrades = useMemo(() => {
     if (activePeriod === 'Final') {
+      // A provisional average (some of the learner's subjects still pending)
+      // is not ranked, so it can never outrank a finished record.
       return gradeMatrix
-        .filter(s => s.generalAverage !== null)
+        .filter(s => s.generalAverage !== null && (s.pendingSubjects?.length ?? 0) === 0)
         .sort((a, b) => (b.generalAverage ?? 0) - (a.generalAverage ?? 0))
         .map(s => ({ ...s, displayAverage: s.generalAverage as number }));
     }
@@ -205,7 +207,7 @@ export default function RankingsTab({ adviserClass, gradeMatrix }: Props) {
                     <div>
                       {studentsWithGrades.length === 0
                         ? (activePeriod === 'Final'
-                            ? 'No students have complete final grades yet.'
+                            ? 'No students have final grades yet.'
                             : `No students have grades for ${activePeriod} yet.`)
                         : 'No students meet the search/filter criteria.'}
                     </div>

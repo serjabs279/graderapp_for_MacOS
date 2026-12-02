@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { SubjectType, Project, Student } from '../types';
 import { computeProjectStudentGrade, transmuteGrade, getSubjectWeightsLabel, getDefaultDepedPolicy, SHS_PROFILES, SHS_OLD_PROFILES } from '../utils';
 import { exportConsolidatedGradesPDF } from '../utils/pdfExport';
-import { isAndroid } from '../utils/platform';
+import { isAndroid, isMacDesktop } from '../utils/platform';
 import {
   Users,
   GraduationCap,
@@ -708,7 +708,7 @@ export default function DashboardView() {
               <button
                 type="button"
                 onClick={() => {
-                  if (isAndroid()) {
+                  if (isAndroid() || isMacDesktop()) {
                     const filename = `Consolidated_Grades_${activeGroup.gradeLevel}_${activeGroup.section}_${activeGroup.subject}.pdf`.replace(/\s+/g, '_');
                     exportConsolidatedGradesPDF(activeGroup, filename)
                       .catch(err => console.error('Export error:', err));
@@ -719,7 +719,7 @@ export default function DashboardView() {
                 className="ui-button"
               >
                 <Printer className="h-4 w-4" />
-                <span>{isAndroid() ? 'Print (PDF)' : 'Print Document'}</span>
+                <span>{isAndroid() || isMacDesktop() ? 'Print (PDF)' : 'Print Document'}</span>
               </button>
 
               {/* Exit Print Mode Toggle */}

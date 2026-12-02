@@ -4,7 +4,7 @@ import { Project, Student } from '../types';
 import { computeProjectStudentGrade } from '../utils';
 import { globalToast } from '../context/ToastContext';
 import { exportFile } from './fileExportAdapter';
-import { isAndroid } from './platform';
+import { isAndroid, isMacDesktop } from './platform';
 
 // Brand & Layout Colors for pdf-lib
 const COLOR_PRIMARY = rgb(15 / 255, 23 / 255, 42 / 255);    // Slate 900
@@ -593,7 +593,7 @@ export async function exportClassRecordPDF(project: Project, customFilename?: st
         : 'An error occurred while generating the vector PDF. Opening print dialog fallback.',
       'PDF Export Failed'
     );
-    if (!isAndroid()) window.print();
+    if (!isAndroid() && !isMacDesktop()) window.print();
     return false;
   }
 }
@@ -1024,7 +1024,7 @@ export async function exportConsolidatedGradesPDF(groupData: any, customFilename
         : 'An error occurred while generating the consolidated vector PDF. Fallback print triggered.',
       'PDF Export Failed'
     );
-    if (!isAndroid()) window.print();
+    if (!isAndroid() && !isMacDesktop()) window.print();
     return false;
   }
 }
@@ -1120,7 +1120,7 @@ export async function exportElementToPDF(
     return downloadPdfBuffer(pdfBytes, filename);
   } catch (err) {
     console.error('DOM-to-Vector PDF generation error:', err);
-    if (!isAndroid()) window.print();
+    if (!isAndroid() && !isMacDesktop()) window.print();
     return false;
   }
 }

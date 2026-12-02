@@ -9,6 +9,16 @@
 
 export const ERROR_LOG_KEY = 'srphs_dev_error_log';
 
+/** Fired when a save failed even after sacrificing the developer error log. */
+export const STORAGE_FULL_EVENT = 'srphs:storage-full';
+
+function notifyStorageFull(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(STORAGE_FULL_EVENT, { detail: { key } }));
+  } catch {}
+}
+
 export function safeSetItem(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
@@ -22,6 +32,7 @@ export function safeSetItem(key: string, value: string): boolean {
       } catch {}
     }
     console.error(`[storage] Failed to persist "${key}"`, error);
+    notifyStorageFull(key);
     return false;
   }
 }

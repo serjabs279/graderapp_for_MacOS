@@ -122,6 +122,13 @@ export default function StudentGradesModal({ student, adviserClass, onClose }: P
         {/* Scrollable grade table */}
         <div className="min-w-0">
 
+          {student.pendingSubjects && student.pendingSubjects.length > 0 && (
+            <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-sm text-amber-800 dark:text-amber-300">
+              The general average covers completed subjects only. Still incomplete:{' '}
+              <span className="font-semibold">{student.pendingSubjects.join(', ')}</span>.
+            </div>
+          )}
+
           {failingSubjects.length > 0 && (
             <div className="mb-4 p-3 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 rounded-xl text-sm text-red-700 dark:text-red-400 font-semibold">
               ⚠️ {failingSubjects.length} failing subject{failingSubjects.length > 1 ? 's' : ''}:{' '}

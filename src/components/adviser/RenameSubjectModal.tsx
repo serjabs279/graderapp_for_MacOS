@@ -2,18 +2,30 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AdviserClass } from '../../types';
 import { globalToast } from '../../context/ToastContext';
+import { validateSubjectRename } from '../../utils/adviser/subjectIdentity';
 import { Edit3, Check, X, AlertCircle } from 'lucide-react';
 
 interface RenameSubjectModalProps {
   adviserClass: AdviserClass;
   subjectName: string;
+  /** Hidden identity of an SHS direct-entry subject; scopes the rename to one quarter. */
+  subjectUID?: string;
+  /** Quarter tab the rename was started from, for direct-entry subjects. */
+  quarterLabel?: string;
   onClose: () => void;
 }
 
-export default function RenameSubjectModal({ adviserClass, subjectName, onClose }: RenameSubjectModalProps) {
+export default function RenameSubjectModal({
+  adviserClass,
+  subjectName,
+  subjectUID,
+  quarterLabel,
+  onClose,
+}: RenameSubjectModalProps) {
   const { renameSubjectInAdviserClass } = useApp();
   const [newName, setNewName] = useState(subjectName);
   const [error, setError] = useState<string | null>(null);
+  const isScoped = Boolean(subjectUID);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,9 +39,19 @@ export default function RenameSubjectModal({ adviserClass, subjectName, onClose 
       return;
     }
 
+    const validationError = validateSubjectRename(adviserClass, subjectName, trimmed, { subjectUID });
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
     try {
-      renameSubjectInAdviserClass(adviserClass.id, subjectName, trimmed);
-      globalToast.success(`Renamed subject "${subjectName}" to "${trimmed}".`, 'Subject Renamed');
+      renameSubjectInAdviserClass(adviserClass.id, subjectName, trimmed, { subjectUID });
+      const scope = isScoped && quarterLabel ? ` in ${quarterLabel}` : '';
+      globalToast.success(
+        `Renamed subject "${subjectName}" to "${trimmed}"${scope}.`,
+        'Subject Renamed'
+      );
       onClose();
     } catch (err: any) {
       console.error('Rename subject error:', err);
@@ -52,7 +74,9 @@ export default function RenameSubjectModal({ adviserClass, subjectName, onClose 
                 Rename Subject
               </h3>
               <p className="text-sm text-slate-500 dark:text-slate-400 text-pretty">
-                Updates everywhere (Grade Matrix, SF-9, and subject records)
+                {isScoped
+                  ? `Updates only this direct-entry subject${quarterLabel ? ` in ${quarterLabel}` : ''}`
+                  : 'Updates everywhere (Grade Matrix, SF-9, and subject records)'}
               </p>
             </div>
           </div>
@@ -100,7 +124,9 @@ export default function RenameSubjectModal({ adviserClass, subjectName, onClose 
           </div>
 
           <p className="text-sm text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/30 p-3 rounded-xl text-pretty">
-            💡 Renaming will preserve all imported scores, quarter grades, and locks under this new subject title.
+            {isScoped
+              ? `💡 Only the subject shown in ${quarterLabel || 'this quarter'} gets the new title. The same-named subject in other quarters keeps its own name and scores.`
+              : '💡 Renaming will preserve all imported scores, quarter grades, and locks under this new subject title.'}
           </p>
 
           {/* Footer Buttons */}

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AdviserClass, GlobalSettings } from '../../types';
 import { GradeMatrix, StudentGradeRow, computeAttendanceSummary } from '../../utils/adviserUtils';
 import { getCalendar } from '../../calendar/academicCalendar';
-import { isAndroid } from '../../utils/platform';
+import { isAndroid, isMacDesktop } from '../../utils/platform';
 import {
   X,
   Printer,
@@ -73,8 +73,43 @@ export default function SF9PreviewModal({
     s => Object.values(s.quarters).some(v => v !== null && v !== undefined)
   );
 
+  // SHS semester tables: mirrors the PDF layout in sf9Export.ts
+  const buildSemester = (firstKey: string, secondKey: string) => {
+    const rows = currentStudent.subjects
+      .filter((s) =>
+        (s.quarters[firstKey] !== null && s.quarters[firstKey] !== undefined) ||
+        (s.quarters[secondKey] !== null && s.quarters[secondKey] !== undefined)
+      )
+      .map((subj) => {
+        const a = subj.quarters[firstKey];
+        const b = subj.quarters[secondKey];
+        const final = a !== null && a !== undefined && b !== null && b !== undefined
+          ? Math.round((a + b) / 2)
+          : null;
+        const remark = final === null
+          ? ((a !== null && a !== undefined) || (b !== null && b !== undefined) ? 'Incomplete' : '')
+          : (final >= adviserClass.promotionPassingGrade ? 'Passed' : 'Failed');
+        return { subjectName: subj.subjectName, first: a, second: b, final, remark };
+      });
+    const incomplete = rows.length > 0 && rows.some((row) => row.final === null);
+    const finals = rows
+      .map((row) => row.final)
+      .filter((grade): grade is number => grade !== null && grade > 0);
+    const average = !incomplete && finals.length > 0
+      ? Math.round(finals.reduce((sum, grade) => sum + grade, 0) / finals.length)
+      : null;
+    const averageRemarks = incomplete
+      ? 'Incomplete'
+      : (average !== null ? (average >= adviserClass.promotionPassingGrade ? 'Passed' : 'Failed') : '');
+    return { rows, average, averageRemarks };
+  };
+  const semesters = {
+    first: buildSemester(quarters[0] as string, quarters[1] as string),
+    second: buildSemester(quarters[2] as string, quarters[3] as string),
+  };
+
   const handlePrint = () => {
-    if (isAndroid()) {
+    if (isAndroid() || isMacDesktop()) {
       onDownloadPDF();
       return;
     }
@@ -128,8 +163,8 @@ export default function SF9PreviewModal({
               >
                 <Download className="size-4" /> Download PDF
               </button>
-              <button onClick={handlePrint} className="adviser-button" title="Print">
-                <Printer className="size-4" /> Print
+              <button onClick={handlePrint} className="adviser-button" title="Print or save the PDF">
+                <Printer className="size-4" /> {isAndroid() || isMacDesktop() ? 'Print (PDF)' : 'Print'}
               </button>
             </div>
           </div>
@@ -303,28 +338,21 @@ export default function SF9PreviewModal({
                             </tr>
                           </thead>
                           <tbody>
-                            {currentStudent.subjects
-                              .filter((s) => s.quarters[quarters[0] as string] !== null || s.quarters[quarters[1] as string] !== null)
-                              .map((subj, idx) => {
-                                const q1 = subj.quarters[quarters[0] as string];
-                                const q2 = subj.quarters[quarters[1] as string];
-                                // A semester final needs both quarters; one quarter is incomplete.
-                                const f = q1 !== null && q1 !== undefined && q2 !== null && q2 !== undefined
-                                  ? Math.round((q1 + q2) / 2)
-                                  : null;
-                                const rem = f === null
-                                  ? ((q1 !== null && q1 !== undefined) || (q2 !== null && q2 !== undefined) ? 'Incomplete' : '')
-                                  : (f >= adviserClass.promotionPassingGrade ? 'Passed' : 'Failed');
-                                return (
-                                  <tr key={idx}>
-                                    <td className="border border-slate-300 px-2 py-1 font-semibold">{subj.subjectName}</td>
-                                    <td className="border border-slate-300 text-center py-1">{q1 ?? ''}</td>
-                                    <td className="border border-slate-300 text-center py-1">{q2 ?? ''}</td>
-                                    <td className="border border-slate-300 text-center font-bold py-1">{f ?? ''}</td>
-                                    <td className="border border-slate-300 text-center text-[10px] font-bold py-1">{rem}</td>
-                                  </tr>
-                                );
-                              })}
+                            {semesters.first.rows.map((row, idx) => (
+                              <tr key={idx}>
+                                <td className="border border-slate-300 px-2 py-1 font-semibold">{row.subjectName}</td>
+                                <td className="border border-slate-300 text-center py-1">{row.first ?? ''}</td>
+                                <td className="border border-slate-300 text-center py-1">{row.second ?? ''}</td>
+                                <td className="border border-slate-300 text-center font-bold py-1">{row.final ?? ''}</td>
+                                <td className="border border-slate-300 text-center text-[10px] font-bold py-1">{row.remark}</td>
+                              </tr>
+                            ))}
+                            <tr className="bg-slate-100 font-black text-slate-900">
+                              <td className="border border-slate-400 px-2 py-1">General Average for the Semester</td>
+                              <td className="border border-slate-400" colSpan={2}></td>
+                              <td className="border border-slate-400 text-center py-1">{semesters.first.average ?? ''}</td>
+                              <td className="border border-slate-400 text-center text-[10px] py-1">{semesters.first.averageRemarks}</td>
+                            </tr>
                           </tbody>
                         </table>
                       </div>
@@ -343,27 +371,21 @@ export default function SF9PreviewModal({
                             </tr>
                           </thead>
                           <tbody>
-                            {currentStudent.subjects
-                              .filter((s) => s.quarters[quarters[2] as string] !== null || s.quarters[quarters[3] as string] !== null)
-                              .map((subj, idx) => {
-                                const q3 = subj.quarters[quarters[2] as string];
-                                const q4 = subj.quarters[quarters[3] as string];
-                                const f = q3 !== null && q3 !== undefined && q4 !== null && q4 !== undefined
-                                  ? Math.round((q3 + q4) / 2)
-                                  : null;
-                                const rem = f === null
-                                  ? ((q3 !== null && q3 !== undefined) || (q4 !== null && q4 !== undefined) ? 'Incomplete' : '')
-                                  : (f >= adviserClass.promotionPassingGrade ? 'Passed' : 'Failed');
-                                return (
-                                  <tr key={idx}>
-                                    <td className="border border-slate-300 px-2 py-1 font-semibold">{subj.subjectName}</td>
-                                    <td className="border border-slate-300 text-center py-1">{q3 ?? ''}</td>
-                                    <td className="border border-slate-300 text-center py-1">{q4 ?? ''}</td>
-                                    <td className="border border-slate-300 text-center font-bold py-1">{f ?? ''}</td>
-                                    <td className="border border-slate-300 text-center text-[10px] font-bold py-1">{rem}</td>
-                                  </tr>
-                                );
-                              })}
+                            {semesters.second.rows.map((row, idx) => (
+                              <tr key={idx}>
+                                <td className="border border-slate-300 px-2 py-1 font-semibold">{row.subjectName}</td>
+                                <td className="border border-slate-300 text-center py-1">{row.first ?? ''}</td>
+                                <td className="border border-slate-300 text-center py-1">{row.second ?? ''}</td>
+                                <td className="border border-slate-300 text-center font-bold py-1">{row.final ?? ''}</td>
+                                <td className="border border-slate-300 text-center text-[10px] font-bold py-1">{row.remark}</td>
+                              </tr>
+                            ))}
+                            <tr className="bg-slate-100 font-black text-slate-900">
+                              <td className="border border-slate-400 px-2 py-1">General Average for the Semester</td>
+                              <td className="border border-slate-400" colSpan={2}></td>
+                              <td className="border border-slate-400 text-center py-1">{semesters.second.average ?? ''}</td>
+                              <td className="border border-slate-400 text-center text-[10px] py-1">{semesters.second.averageRemarks}</td>
+                            </tr>
                           </tbody>
                         </table>
                       </div>

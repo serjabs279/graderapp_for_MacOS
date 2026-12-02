@@ -4,7 +4,7 @@ import { StudentGradeRow } from '../../utils/adviserUtils';
 import { X, Printer, Download, Calendar, Award, ChevronLeft, ChevronRight } from 'lucide-react';
 import { generateAcademicAchieverCertificates, CertificateOptions } from '../../utils/adviser/certificateGenerator';
 import { exportFile } from '../../utils/fileExportAdapter';
-import { isAndroid } from '../../utils/platform';
+import { isAndroid, isMacDesktop } from '../../utils/platform';
 import { globalToast } from '../../context/ToastContext';
 
 interface Props {
@@ -66,7 +66,7 @@ export default function CertificatePreviewModal({
   };
 
   const handlePrintHTML = () => {
-    if (isAndroid()) {
+    if (isAndroid() || isMacDesktop()) {
       handleDownloadPDF();
       return;
     }
@@ -94,8 +94,8 @@ export default function CertificatePreviewModal({
             <button onClick={handleDownloadPDF} className="adviser-button-primary">
               <Download className="size-4" /> Download PDF
             </button>
-            <button onClick={handlePrintHTML} className="adviser-button">
-              <Printer className="size-4" /> Print
+            <button onClick={handlePrintHTML} className="adviser-button" title="Print or save the PDF">
+              <Printer className="size-4" /> {isAndroid() || isMacDesktop() ? 'Print (PDF)' : 'Print'}
             </button>
           </div>
         </div>

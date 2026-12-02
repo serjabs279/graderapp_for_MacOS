@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { AdviserClass, HonorsCriteria } from '../../types';
 import { Settings2, Save, Trash2, ShieldAlert, CheckCircle2, AlertTriangle, Calendar, Upload, Image as ImageIcon, ArrowUp, ArrowDown, ListOrdered, RotateCcw, Plus, GraduationCap, X, Sparkles } from 'lucide-react';
 import { DEFAULT_SHS_TRACKS_STRANDS } from '../../utils/adviserUtils';
+import { compressLogoDataUrl } from '../../utils/imageOptimization';
 import DangerConfirmModal from '../DangerConfirmModal';
 
 interface Props {
@@ -72,8 +73,12 @@ export default function AdviserSettingsPanel({ adviserClass }: Props) {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64 = event.target?.result as string;
+    reader.onload = async (event) => {
+      const raw = event.target?.result as string;
+      if (!raw) return;
+      // Downscale big uploads before they reach localStorage; the class logo
+      // is saved with the rest of the class settings.
+      const base64 = await compressLogoDataUrl(raw);
       if (type === 'deped') {
         setDepedLogo(base64);
       } else {

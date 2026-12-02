@@ -3,11 +3,12 @@ import { useApp } from '../../context/AppContext';
 import { AdviserClass } from '../../types';
 import { GradeMatrix, StudentGradeRow, DEFAULT_SHS_TRACKS_STRANDS } from '../../utils/adviserUtils';
 import { generateSF9 } from '../../utils/adviser/sf9Export';
+import { getUnfinalizedQuarters } from '../../utils/adviser/quarterFinalization';
 import { exportFile } from '../../utils/fileExportAdapter';
 import { globalToast } from '../../context/ToastContext';
 import {
   FileText, Download, CheckSquare, Square, Settings,
-  Award, Eye, GraduationCap, Filter, X
+  Award, Eye, GraduationCap, Filter, X, AlertCircle
 } from 'lucide-react';
 import SF9RatingModal from './SF9RatingModal';
 import SF9PreviewModal from './SF9PreviewModal';
@@ -25,6 +26,10 @@ export default function SF9Generator({ adviserClass, gradeMatrix }: Props) {
   // Always use the live class from context so that ratings saved in the modal
   // are reflected immediately when generating the PDF (fixes stale-prop bug).
   const liveAdviserClass = adviserClasses.find(c => c.id === adviserClass.id) ?? adviserClass;
+  const pendingQuarters = useMemo(
+    () => (liveAdviserClass.workspace === 'SHS' ? getUnfinalizedQuarters(liveAdviserClass) : []),
+    [liveAdviserClass]
+  );
   const [ratingStudent, setRatingStudent] = useState<StudentGradeRow | null>(null);
 
   const availableTracks = (liveAdviserClass.availableTracksStrands && liveAdviserClass.availableTracksStrands.length > 0)
@@ -84,6 +89,13 @@ export default function SF9Generator({ adviserClass, gradeMatrix }: Props) {
 
   const handleDownload = async () => {
     if (selectedLrns.size === 0) return;
+    if (pendingQuarters.length > 0) {
+      globalToast.error(
+        `Finalize ${pendingQuarters.join(', ')} in the Import Grades tab before downloading the final SF-9. You can still preview the report card.`,
+        'Quarter Not Finalized'
+      );
+      return;
+    }
     try {
       const doc = generateSF9(liveAdviserClass, gradeMatrix, globalSettings, Array.from(selectedLrns));
       const title = selectedLrns.size === 1
@@ -136,7 +148,12 @@ export default function SF9Generator({ adviserClass, gradeMatrix }: Props) {
           </button>
           <button
             onClick={handleDownload}
-            disabled={selectedLrns.size === 0}
+            disabled={selectedLrns.size === 0 || pendingQuarters.length > 0}
+            title={
+              pendingQuarters.length > 0
+                ? `Finalize ${pendingQuarters.join(', ')} in Import Grades first`
+                : undefined
+            }
             className="adviser-button-primary flex-1"
           >
             <Download className="h-4 w-4" />
@@ -144,6 +161,17 @@ export default function SF9Generator({ adviserClass, gradeMatrix }: Props) {
           </button>
         </div>
       </div>
+
+      {pendingQuarters.length > 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p className="text-pretty">
+            <span className="font-semibold">Final download is gated:</span> {pendingQuarters.join(', ')}{' '}
+            {pendingQuarters.length === 1 ? 'is' : 'are'} not finalized yet. Confirm each subject&apos;s
+            timeframe in the Import Grades tab, then download. Preview remains available.
+          </p>
+        </div>
+      )}
 
       {/* ── Configuration note ── */}
       <div className="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl p-6 flex gap-4">
@@ -306,6 +334,14 @@ export default function SF9Generator({ adviserClass, gradeMatrix }: Props) {
                   )}
                   {student.generalAverage === null && (
                     <span className="text-sm font-semibold text-amber-500 bg-amber-50 dark:bg-amber-950/30 px-2 py-0.5 rounded">Missing Grades</span>
+                  )}
+                  {student.generalAverage !== null && (student.pendingSubjects?.length ?? 0) > 0 && (
+                    <span
+                      title={`No final yet: ${student.pendingSubjects!.join(', ')}`}
+                      className="text-sm font-semibold text-amber-600 bg-amber-50 dark:bg-amber-950/30 px-2 py-0.5 rounded"
+                    >
+                      {student.pendingSubjects!.length} subject{student.pendingSubjects!.length > 1 ? 's' : ''} pending
+                    </span>
                   )}
                 </div>
               </div>
