@@ -8,7 +8,7 @@ import { Edit3, Check, X, AlertCircle } from 'lucide-react';
 interface RenameSubjectModalProps {
   adviserClass: AdviserClass;
   subjectName: string;
-  /** Hidden identity of an SHS direct-entry subject; scopes the rename to one quarter. */
+  /** Hidden identity of a direct-entry subject; scopes the rename to its own records. */
   subjectUID?: string;
   /** Quarter tab the rename was started from, for direct-entry subjects. */
   quarterLabel?: string;
@@ -19,7 +19,6 @@ export default function RenameSubjectModal({
   adviserClass,
   subjectName,
   subjectUID,
-  quarterLabel,
   onClose,
 }: RenameSubjectModalProps) {
   const { renameSubjectInAdviserClass } = useApp();
@@ -47,9 +46,8 @@ export default function RenameSubjectModal({
 
     try {
       renameSubjectInAdviserClass(adviserClass.id, subjectName, trimmed, { subjectUID });
-      const scope = isScoped && quarterLabel ? ` in ${quarterLabel}` : '';
       globalToast.success(
-        `Renamed subject "${subjectName}" to "${trimmed}"${scope}.`,
+        `Renamed subject "${subjectName}" to "${trimmed}".`,
         'Subject Renamed'
       );
       onClose();
@@ -75,7 +73,7 @@ export default function RenameSubjectModal({
               </h3>
               <p className="text-sm text-slate-500 dark:text-slate-400 text-pretty">
                 {isScoped
-                  ? `Updates only this direct-entry subject${quarterLabel ? ` in ${quarterLabel}` : ''}`
+                  ? `Updates this direct-entry subject in every quarter it is stored in`
                   : 'Updates everywhere (Grade Matrix, SF-9, and subject records)'}
               </p>
             </div>
@@ -125,7 +123,7 @@ export default function RenameSubjectModal({
 
           <p className="text-sm text-slate-500 dark:text-slate-400 bg-amber-50/60 dark:bg-amber-950/20 border border-amber-100 dark:border-amber-900/30 p-3 rounded-xl text-pretty">
             {isScoped
-              ? `💡 Only the subject shown in ${quarterLabel || 'this quarter'} gets the new title. The same-named subject in other quarters keeps its own name and scores.`
+              ? '💡 Renaming updates this direct-entry subject in every quarter it is stored in. All scores and locks are preserved.'
               : '💡 Renaming will preserve all imported scores, quarter grades, and locks under this new subject title.'}
           </p>
 

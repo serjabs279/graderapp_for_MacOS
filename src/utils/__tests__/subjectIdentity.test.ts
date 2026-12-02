@@ -62,7 +62,7 @@ test('renaming a Q2 direct-entry subject by UID leaves the Q1 same-named subject
   assert.equal(updated.overrideLog[0].subjectUID, 'DIR-B-Q2');
 });
 
-test('a scoped rename does not leave either title as a placeholder in the sibling quarter', () => {
+test('a scoped rename keeps stored timeframes and leaves no placeholder in the sibling quarter', () => {
   const cls = {
     ...withRecords(makeClass(), [
       record('DIR-A-Q1', 'Oral Communication', Q.q1, { subjectDuration: 'One Semester' }),
@@ -78,15 +78,40 @@ test('a scoped rename does not leave either title as a placeholder in the siblin
     subjectUID: 'DIR-B-Q2',
   });
 
-  assert.equal(updated.importedGrades.find(g => g.quarterKey === Q.q1)?.subjectDuration, undefined);
-  assert.equal(updated.importedGrades.find(g => g.quarterKey === Q.q2)?.subjectDuration, undefined);
+  // Finalization memory survives a rename so locking the quarter again still works.
+  assert.equal(updated.importedGrades.find(g => g.quarterKey === Q.q1)?.subjectDuration, 'One Semester');
+  assert.equal(updated.importedGrades.find(g => g.quarterKey === Q.q2)?.subjectDuration, 'One Semester');
 
   const q1Names = getScopedSubjectNames(updated, Q.q1);
   const q2Names = getScopedSubjectNames(updated, Q.q2);
   assert.ok(q1Names?.has('Oral Communication'));
   assert.ok(!q1Names?.has('Oral Communication Q2'));
   assert.ok(q2Names?.has('Oral Communication Q2'));
-  assert.ok(!q2Names?.has('Oral Communication'));
+  // The old title still shows in Q2 only because the Q1 upload is a
+  // one-semester subject; the rename left no Q2 record under it.
+  assert.ok(
+    !updated.importedGrades.some(g => g.quarterKey === Q.q2 && g.subjectName === 'Oral Communication')
+  );
+});
+
+test('a semester direct-entry subject renames and deletes all its quarter records as one', () => {
+  const cls = withRecords(makeClass(), [
+    record('DIR-CSS', 'CSS 5&6', Q.q1, { isDirectEntry: true }),
+    record('DIR-CSS', 'CSS 5&6', Q.q2, { isDirectEntry: true }),
+    record('ENG', 'English', Q.q1),
+  ]);
+
+  const renamed = renameSubjectOnClass(cls, 'CSS 5&6', 'CSS 5 & 6', { subjectUID: 'DIR-CSS' });
+  const cssRecords = renamed.importedGrades.filter(g => g.subjectUID === 'DIR-CSS');
+  assert.equal(cssRecords.length, 2);
+  assert.ok(cssRecords.every(r => r.subjectName === 'CSS 5 & 6'));
+  assert.ok(renamed.subjectOrder.includes('CSS 5 & 6'));
+  assert.ok(!renamed.subjectOrder.includes('CSS 5&6'));
+
+  const deleted = deleteSubjectOnClass(renamed, 'CSS 5 & 6', { subjectUID: 'DIR-CSS' });
+  assert.equal(deleted.importedGrades.filter(g => g.subjectUID === 'DIR-CSS').length, 0);
+  assert.equal(deleted.importedGrades.length, 1); // English stays.
+  assert.ok(!deleted.subjectOrder.includes('CSS 5 & 6'));
 });
 
 test('a legacy finalized direct entry never creates a placeholder in the sibling quarter', () => {

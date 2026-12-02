@@ -1,13 +1,13 @@
 /**
  * Subject rename / delete scoped by identity.
  *
- * Imported subjects span quarters under one title. SHS direct-entry subjects
- * are separate per quarter and only share a title by coincidence, so a rename
- * made in one quarter must not sweep the other quarters' records with it.
+ * A subject is one identity across every quarter it runs in: imported subjects
+ * share their UID across uploads, and direct-entry subjects share one UID
+ * across the semester (SHS) or year (JHS) records created with them.
  *
  * Rules:
- *  - A supplied `subjectUID` targets exactly that record identity (one quarter
- *    for SHS direct entries).
+ *  - A supplied `subjectUID` targets that identity, i.e. all of its quarter
+ *    records.
  *  - Without a UID, SHS renames/deletes only imported records with the title;
  *    JHS keeps the historical all-quarters behavior.
  *  - A title that another record still uses stays in the subject order.
@@ -118,21 +118,8 @@ export function renameSubjectOnClass(
     }
     return updated;
   });
-  // A scoped rename splits one quarter-specific subject off from its
-  // same-named sibling. The stored semester timeframe (One Semester) would
-  // otherwise re-create both titles as empty placeholder columns in the other
-  // quarter of the semester. Clearing it makes each title appear only where a
-  // record actually exists; grades, locks and the finalized flag are untouched.
-  const scopedGrades = options.subjectUID?.trim()
-    ? updatedGrades.map(record =>
-        record.subjectName === trimmedOld || record.subjectName === trimmedNew
-          ? { ...record, subjectDuration: undefined }
-          : record
-      )
-    : updatedGrades;
-
   const materializedOrder = materializeSubjectOrder(adviserClass);
-  const oldStillUsed = scopedGrades.some(g => g.subjectName === trimmedOld);
+  const oldStillUsed = updatedGrades.some(g => g.subjectName === trimmedOld);
   let updatedOrder: string[];
   if (oldStillUsed) {
     // Another quarter still owns the old title; add the new column beside it.
@@ -169,13 +156,13 @@ export function renameSubjectOnClass(
     previousValue: trimmedOld,
     newValue: trimmedNew,
     reason: scopedQuarter
-      ? `Adviser renamed the direct-entry subject in ${scopedQuarter} from "${trimmedOld}" to "${trimmedNew}"`
+      ? `Adviser renamed the direct-entry subject from "${trimmedOld}" to "${trimmedNew}" (${targets.length} quarter record${targets.length === 1 ? '' : 's'})`
       : `Adviser renamed subject from "${trimmedOld}" to "${trimmedNew}"`,
   };
 
   return {
     ...adviserClass,
-    importedGrades: scopedGrades,
+    importedGrades: updatedGrades,
     subjectOrder: updatedOrder,
     languageGroups: updatedLanguageGroups,
     overrideLog: [logEntry, ...(adviserClass.overrideLog || [])],
@@ -221,7 +208,7 @@ export function deleteSubjectOnClass(
     quarterKey: scopedQuarter,
     action: 'Subject Deleted',
     reason: scopedQuarter
-      ? `Adviser deleted the direct-entry subject from ${scopedQuarter} (${removedRecords.length} record${removedRecords.length === 1 ? '' : 's'} removed)`
+      ? `Adviser deleted the direct-entry subject (${removedRecords.length} quarter record${removedRecords.length === 1 ? '' : 's'} removed)`
       : `Adviser deleted "${trimmed}" from the grade matrix (${removedRecords.length} quarter upload${removedRecords.length === 1 ? '' : 's'} removed)`,
   };
 

@@ -309,9 +309,9 @@ export function getScopedSubjectNames(
     const records = adviserClass.importedGrades.filter(g => g.subjectName === name);
     const stored = records.find(g => g.subjectDuration)?.subjectDuration;
 
-    // Direct-entry subjects are quarter-specific identities. Even if they carry
-    // a semester timeframe from an earlier finalization, they must not leave a
-    // placeholder column in a quarter they were never entered in.
+    // Direct-entry subjects exist only in the quarters they were created for
+    // (both quarters of their semester, or all four on JHS). Their records are
+    // authoritative, so a placeholder in the other semester never appears.
     if (records.some(g => g.isDirectEntry)) {
       if (records.some(g => g.quarterKey === quarterKey)) visible.add(name);
       return;
@@ -358,10 +358,29 @@ export function validateNewDirectEntry(
   if (!name) return 'Please enter a subject title.';
 
   const normalized = normalizeName(name);
+  const sameNameRecords = adviserClass.importedGrades.filter(
+    g => normalizeName(g.subjectName) === normalized
+  );
   const exists =
-    adviserClass.importedGrades.some(g => normalizeName(g.subjectName) === normalized) ||
+    sameNameRecords.length > 0 ||
     adviserClass.subjectOrder.some(s => normalizeName(s) === normalized);
-  if (exists) return `A subject named "${name}" already exists in this advisory class.`;
+  if (exists) {
+    // A direct-entry subject now spans its whole semester, so the same title in
+    // the sibling quarter is the same subject, not a duplicate to create.
+    if (adviserClass.workspace === 'SHS' && quarterKey) {
+      const semester = semesterQuarters(quarterKey, getQuarterKeys(adviserClass.workspace));
+      const directInSemester = sameNameRecords.some(
+        g => g.isDirectEntry && semester.includes(g.quarterKey)
+      );
+      if (directInSemester) {
+        const label = semesterIndex(quarterKey, getQuarterKeys(adviserClass.workspace)) === 0
+          ? 'the first semester'
+          : 'the second semester';
+        return `"${name}" already exists for ${label}. Select it in the Direct Entry subject list to enter its ${quarterKey} grades.`;
+      }
+    }
+    return `A subject named "${name}" already exists in this advisory class.`;
+  }
 
   if (isQuarterFinalized(adviserClass, quarterKey)) {
     return `${quarterKey} is finalized and locked. Reopen it in Import Grades before adding a subject.`;
@@ -377,8 +396,13 @@ export function validateNewDirectEntry(
 }
 
 /**
- * Builds the record(s) for a new direct-entry subject. SHS owns exactly one
- * quarter; JHS keeps the historical all-quarters behavior.
+ * Builds the record(s) for a new direct-entry subject. Like an uploaded
+ * subject, one subject owns every quarter it runs in:
+ *  - SHS: both quarters of the chosen semester (Q1 → Q1+Q2, Q3 → Q3+Q4),
+ *    so next quarter's entry continues the same subject and semester final.
+ *  - JHS: the whole year (all four quarters).
+ * All records share one subjectUID so rename, delete, locks and finalization
+ * treat them as a single subject.
  */
 export function buildDirectEntryRecords(
   adviserClass: AdviserClass,
@@ -387,19 +411,26 @@ export function buildDirectEntryRecords(
   quarterKey: string
 ): ImportedSubjectGrades[] {
   const quarters =
-    adviserClass.workspace === 'SHS' ? [quarterKey] : getQuarterKeys(adviserClass.workspace);
+    adviserClass.workspace === 'SHS'
+      ? semesterQuarters(quarterKey, getQuarterKeys(adviserClass.workspace))
+      : getQuarterKeys(adviserClass.workspace);
   const baseUid = `DIR-${adviserClass.schoolYear.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString().slice(-6)}`;
   const importedAt = new Date().toISOString();
 
-  return quarters.map(qk => ({
-    subjectUID: `${baseUid}-${qk.replace(/\s+/g, '')}`,
-    subjectName,
-    quarterKey: qk,
-    isLanguageGroup: false,
-    grades: {},
-    isLocked: false,
-    importedAt,
-    isDirectEntry: true,
-    directEntryTeacher: teacherName.trim() || 'Part-time Teacher',
-  }));
+  return quarters.map(qk => {
+    // A quarter that was finalized before the subject existed keeps it locked.
+    const finalizedAt = adviserClass.finalizedQuarters?.[qk];
+    return {
+      subjectUID: baseUid,
+      subjectName,
+      quarterKey: qk,
+      isLanguageGroup: false,
+      grades: {},
+      isLocked: Boolean(finalizedAt),
+      lockedAt: finalizedAt,
+      importedAt,
+      isDirectEntry: true,
+      directEntryTeacher: teacherName.trim() || 'Part-time Teacher',
+    };
+  });
 }

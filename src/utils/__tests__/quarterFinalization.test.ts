@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AdviserClass, ImportedSubjectGrades } from '../../types.ts';
-import { createDefaultAdviserClass } from '../adviserUtils.ts';
+import { buildGradeMatrix, createDefaultAdviserClass } from '../adviserUtils.ts';
 import {
   buildDirectEntryRecords,
   finalizeQuarterOnClass,
@@ -297,15 +297,64 @@ test('a finalized quarter rejects new direct-entry subjects until reopened', () 
   assert.match(String(validateNewDirectEntry(finalized, 'Research', Q.q1)), /finalized and locked/);
 });
 
-test('SHS direct-entry records own exactly one quarter; JHS keeps all four', () => {
-  const shs = buildDirectEntryRecords(makeClass(), 'Values Education', 'Ms. Cruz', Q.q3);
-  assert.equal(shs.length, 1);
-  assert.equal(shs[0].quarterKey, Q.q3);
-  assert.equal(shs[0].isDirectEntry, true);
-  assert.equal(shs[0].directEntryTeacher, 'Ms. Cruz');
+test('SHS direct-entry subjects span their semester under one identity', () => {
+  const firstSemester = buildDirectEntryRecords(makeClass(), 'CSS 5&6', 'Ms. Cruz', Q.q1);
+  assert.deepEqual(firstSemester.map(r => r.quarterKey), [Q.q1, Q.q2]);
+  assert.equal(new Set(firstSemester.map(r => r.subjectUID)).size, 1);
+  assert.ok(firstSemester.every(r => r.isDirectEntry && r.subjectName === 'CSS 5&6'));
+  assert.equal(firstSemester[0].directEntryTeacher, 'Ms. Cruz');
+
+  const secondSemester = buildDirectEntryRecords(makeClass(), 'Research 2', 'Ms. Cruz', Q.q3);
+  assert.deepEqual(secondSemester.map(r => r.quarterKey), [Q.q3, Q.q4]);
 
   const jhs = buildDirectEntryRecords(makeClass('JHS'), 'Values Education', '', Q.q1);
   assert.equal(jhs.length, 4);
+  assert.equal(new Set(jhs.map(r => r.subjectUID)).size, 1);
   assert.ok(jhs.every(r => r.isDirectEntry));
   assert.equal(jhs[0].directEntryTeacher, 'Part-time Teacher');
+});
+
+test('the same direct-entry title continues in the sibling quarter instead of duplicating', () => {
+  const cls = withRecords(makeClass(), buildDirectEntryRecords(makeClass(), 'CSS 5&6', '', Q.q1));
+
+  // 2nd Quarter is the same subject, so it cannot be created a second time.
+  const duplicate = validateNewDirectEntry(cls, 'CSS 5&6', Q.q2);
+  assert.match(String(duplicate), /already exists for the first semester/);
+  assert.match(String(duplicate), /Direct Entry subject list/);
+
+  // The other semester is a different subject slot and stays blocked class-wide.
+  const otherSemester = validateNewDirectEntry(cls, 'CSS 5&6', Q.q3);
+  assert.match(String(otherSemester), /already exists in this advisory class/);
+});
+
+test('a direct-entry subject entered in both semester quarters yields one final grade', () => {
+  const cls = makeClass();
+  cls.students = [{ lrn: '1001', name: 'Learner One', sex: 'Male' }];
+  const records = buildDirectEntryRecords(cls, 'CSS 5&6', '', Q.q1);
+  records[0].grades = { '1001': 80 };
+  records[1].grades = { '1001': 85 };
+
+  const matrix = buildGradeMatrix(withRecords(cls, records));
+  assert.equal(matrix.length, 1);
+
+  const subject = matrix[0].subjects.find(s => s.subjectName === 'CSS 5&6');
+  assert.ok(subject);
+  assert.equal(subject.quarters[Q.q1], 80);
+  assert.equal(subject.quarters[Q.q2], 85);
+  assert.equal(subject.finalGrade, 82.5);
+  assert.equal(matrix[0].generalAverage, 82.5);
+  assert.equal(matrix[0].pendingSubjects?.length, 0);
+});
+
+test('a direct-entry subject with only its first quarter still waits for the second', () => {
+  const cls = makeClass();
+  cls.students = [{ lrn: '1001', name: 'Learner One', sex: 'Male' }];
+  const records = buildDirectEntryRecords(cls, 'CSS 5&6', '', Q.q1);
+  records[0].grades = { '1001': 80 };
+
+  const matrix = buildGradeMatrix(withRecords(cls, records));
+  const subject = matrix[0].subjects.find(s => s.subjectName === 'CSS 5&6');
+  assert.ok(subject);
+  assert.equal(subject.finalGrade, null);
+  assert.deepEqual(matrix[0].pendingSubjects, ['CSS 5&6']);
 });

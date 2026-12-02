@@ -36,8 +36,9 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
   // Student grades view modal
   const [viewingStudent, setViewingStudent] = useState<StudentGradeRow | null>(null);
 
-  // Rename subject modal. SHS direct-entry subjects exist per quarter, so the
-  // hidden UID travels with the target to keep the rename inside this quarter.
+  // Rename subject modal. SHS direct-entry subjects span their semester under
+  // one UID, so the hidden UID travels with the target to rename the subject,
+  // not just one quarter record.
   const [renamingSubject, setRenamingSubject] = useState<{ name: string; subjectUID?: string } | null>(null);
 
   // Delete-subject confirmation
@@ -54,8 +55,8 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
     adviserClass.workspace === 'SHS' &&
     adviserClass.importedGrades.some(g => g.isDirectEntry && g.subjectName === subjectName);
 
-  // Direct-entry subjects are quarter-specific; Final view has no single
-  // quarter to scope them to, so it does not offer rename/delete for them.
+  // Direct-entry management is offered from a quarter tab, which is where the
+  // subject's records can be resolved; Final view has no quarter to scope to.
   const canManageSubjectInView = (subjectName: string) =>
     activeQuarter !== 'Final' || !hasDirectEntryRecords(subjectName);
 
@@ -90,7 +91,9 @@ export default function GradeMatrixTab({ adviserClass, gradeMatrix }: Props) {
 
   const confirmDeleteSubject = () => {
     if (!deletingSubject) return;
-    const scope = deletingSubject.subjectUID && activeQuarter !== 'Final' ? ` from ${activeQuarter}` : '';
+    const scope = deletingSubject.subjectUID && activeQuarter !== 'Final'
+      ? (adviserClass.workspace === 'SHS' ? ' for its semester' : ' from all quarters')
+      : '';
     deleteSubjectFromAdviserClass(adviserClass.id, deletingSubject.name, {
       subjectUID: deletingSubject.subjectUID,
     });

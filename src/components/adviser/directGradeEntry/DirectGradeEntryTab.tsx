@@ -78,7 +78,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     ) || null;
   }, [adviserClass.importedGrades, selectedSubject, selectedQuarter]);
 
-  // SHS subjects live in the quarter they were created for; JHS keeps all four.
+  // SHS direct subjects span their semester (both quarter records); JHS all four.
   const subjectQuarters = useMemo(() => {
     if (adviserClass.workspace !== 'SHS' || !selectedSubject) return quarterKeys;
     const owned = new Set(
@@ -130,7 +130,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     }
 
     const trimmedName = newSubjectName.trim();
-    // SHS owns one quarter per direct-entry subject; JHS keeps all four.
+    // SHS creates the subject in both quarters of the semester; JHS all four.
     const newRecords = buildDirectEntryRecords(adviserClass, trimmedName, newTeacherName, newQuarter);
     const newUID = newRecords[0]?.subjectUID || `DIR-${Date.now().toString().slice(-6)}`;
 
@@ -170,7 +170,7 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
     setCreateError('');
     globalToast.success(
       adviserClass.workspace === 'SHS'
-        ? `Subject "${trimmedName}" created in ${newQuarter}. Finalize that quarter when its timeframes are ready.`
+        ? `Subject "${trimmedName}" created for ${newRecords.map(r => r.quarterKey).join(' & ')}. Enter either quarter's grades here; finalize the quarter in Import Grades when ready.`
         : `Subject "${trimmedName}" created and added to Class Grade Matrix.`,
       'Direct Entry Subject Created'
     );
@@ -561,8 +561,9 @@ export default function DirectGradeEntryTab({ adviserClass }: Props) {
                 </select>
                 {adviserClass.workspace === 'SHS' && (
                   <p className="text-pretty text-xs text-slate-500 dark:text-slate-400">
-                    A quarter can hold several direct-entry subjects. Each one appears only in the quarter you
-                    pick, and you can finalize that quarter from Import Grades.
+                    A subject runs for the whole semester: creating it in 1st Quarter also opens 2nd Quarter
+                    (3rd Quarter opens 4th Quarter), so both quarters feed one subject and one semester final.
+                    Finalize the quarter from Import Grades when ready.
                   </p>
                 )}
               </div>

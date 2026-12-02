@@ -109,7 +109,10 @@ export default function FinalizeQuarterModal({ isOpen, adviserClass, quarterKey,
     setAddName('');
     setAddTeacher('');
     setAddError(null);
-    globalToast.success(`"${trimmedName}" was added to ${quarterKey}.`, 'Direct Subject Added');
+    const scope = records.length > 2
+      ? 'the whole year'
+      : records.map(r => r.quarterKey).join(' & ');
+    globalToast.success(`"${trimmedName}" was added for ${scope}.`, 'Direct Subject Added');
   };
 
   const handleFinalize = () => {
@@ -394,7 +397,8 @@ export default function FinalizeQuarterModal({ isOpen, adviserClass, quarterKey,
                     <Plus className="size-4" aria-hidden="true" /> Add direct-entry subject
                   </button>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Add as many subjects as this quarter needs. Duplicate names are blocked.
+                    Add as many subjects as this quarter needs. SHS subjects are created for their whole
+                    semester, so the other quarter continues the same subject. Duplicate names are blocked.
                   </p>
                 </div>
               )}
