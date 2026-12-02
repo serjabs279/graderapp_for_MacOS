@@ -292,7 +292,7 @@ export interface GlobalSettings {
 // ─── Archive System ──────────────────────────────────────────────────────────
 
 export const ARCHIVE_VERSION = '1.0';
-export const APP_VERSION = '2.0.5';
+export const APP_VERSION = '2.0.6';
 // Keep older versions listed here whenever ARCHIVE_VERSION is bumped, so old
 // archives stay readable. Shape changes need a normalizer in archiveValidation.
 export const SUPPORTED_ARCHIVE_VERSIONS: readonly string[] = ['1.0'];
