@@ -411,7 +411,7 @@ export function generateSF9(
             const compComplete = compGrades.every((g) => g !== null && !isNaN(g));
             const compTotal = compGrades.reduce((sum: number, g) => sum + (g ?? 0), 0);
             const compFinal = compComplete
-              ? Math.round((compTotal / 4) * 100) / 100
+              ? Math.round(compTotal / 4)
               : null;
             const compRemarks = compFinal === null
               ? (compGrades.some((g) => g !== null && !isNaN(g)) ? 'Incomplete' : '')

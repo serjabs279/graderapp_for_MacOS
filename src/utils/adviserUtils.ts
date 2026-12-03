@@ -114,23 +114,49 @@ function getGrade(importedGrades: ImportedSubjectGrades[], subjectName: string, 
   return grade !== undefined ? grade : null;
 }
 
+/** Letters-only comparison, matching how the import validates component files. */
+const normalizeLanguageKey = (name: string) => name.toLowerCase().replace(/[^a-z]/g, '');
+
+/**
+ * The stored raw key for a configured component. Import accepts files whose
+ * names only differ by case, spacing, or a grade-level suffix ("Filipino 11"),
+ * so the matrix must resolve those to the configured "Filipino" component.
+ */
+export function resolveLanguageComponentKey(
+  raw: Record<string, unknown> | undefined,
+  component: string
+): string | null {
+  if (!raw) return null;
+  if (raw[component] !== undefined) return component;
+
+  // 'Music/Arts' ↔ 'Music & Arts', 'PE/Health' ↔ 'PE & Health'
+  const normalized = component.replace('/', ' & ');
+  const slashed = component.replace(' & ', '/');
+  if (raw[normalized] !== undefined) return normalized;
+  if (raw[slashed] !== undefined) return slashed;
+
+  const wanted = normalizeLanguageKey(component);
+  if (!wanted) return null;
+  const match = Object.keys(raw).find(key => normalizeLanguageKey(key) === wanted);
+  return match ?? null;
+}
+
+/** Reads a learner's grade from a raw map, tolerating LRN spacing/dashes. */
+export function readLanguageRawGrade(map: Record<string, number> | undefined, lrn: string): number | null {
+  if (!map) return null;
+  if (map[lrn] !== undefined) return map[lrn];
+  const digits = lrn.replace(/\D/g, '');
+  if (!digits) return null;
+  const alt = Object.keys(map).find(key => key.replace(/\D/g, '') === digits);
+  return alt !== undefined ? map[alt] : null;
+}
+
 function getLangGrade(importedGrades: ImportedSubjectGrades[], groupLabel: string, quarterKey: string, lrn: string, langSubject: string): number | null {
   const entry = importedGrades.find(g => g.subjectName === groupLabel && g.quarterKey === quarterKey && g.isLanguageGroup);
   if (!entry?.languageRawGrades) return null;
-  // Direct key match first
-  if (entry.languageRawGrades[langSubject] !== undefined) {
-    const grade = entry.languageRawGrades[langSubject][lrn];
-    return grade !== undefined ? grade : null;
-  }
-  // Normalize: 'Music/Arts' ↔ 'Music & Arts', 'PE/Health' ↔ 'PE & Health'
-  const normalized = langSubject.replace('/', ' & ');
-  const slashed = langSubject.replace(' & ', '/');
-  const altKey = entry.languageRawGrades[normalized] !== undefined ? normalized
-    : entry.languageRawGrades[slashed] !== undefined ? slashed
-    : null;
-  if (!altKey) return null;
-  const grade = entry.languageRawGrades[altKey][lrn];
-  return grade !== undefined ? grade : null;
+  const key = resolveLanguageComponentKey(entry.languageRawGrades, langSubject);
+  if (!key) return null;
+  return readLanguageRawGrade(entry.languageRawGrades[key], lrn);
 }
 
 export function buildGradeMatrix(adviserClass: AdviserClass): GradeMatrix {
@@ -180,16 +206,21 @@ export function buildGradeMatrix(adviserClass: AdviserClass): GradeMatrix {
 
       quarterKeys.forEach(qk => {
         if (subj.isLanguageGroup && subj.languageGroup) {
+          // Language/MAPEH grades are reported as whole numbers, so both the
+          // component columns and their composite average drop the decimals.
           const componentGrades = subj.languageGroup.subjects.map(s => {
             const g = getLangGrade(importedGrades, subj.name, qk, lrn, s);
-            langQuarters[s][qk] = g;
-            return g;
+            const whole = g === null ? null : Math.round(g);
+            langQuarters[s][qk] = whole;
+            return whole;
           });
-          qGrades[qk] = avg(componentGrades);
+          const composite = avg(componentGrades);
+          qGrades[qk] = composite === null ? null : Math.round(composite);
         } else {
           qGrades[qk] = getGrade(importedGrades, subj.name, qk, lrn);
         }
       });
+      const subjectFinal = computeSubjectFinal(qGrades, workspace);
       return { 
         subjectName: subj.name, 
         isLanguageGroup: subj.isLanguageGroup, 
@@ -197,7 +228,7 @@ export function buildGradeMatrix(adviserClass: AdviserClass): GradeMatrix {
         languageComponents: subj.languageGroup?.subjects,
         languageQuarters: langQuarters,
         quarters: qGrades, 
-        finalGrade: computeSubjectFinal(qGrades, workspace)
+        finalGrade: subj.isLanguageGroup && subjectFinal !== null ? Math.round(subjectFinal) : subjectFinal
       };
     });
     const stObj = adviserClass.students.find(s => s.lrn === lrn);

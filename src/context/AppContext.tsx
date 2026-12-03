@@ -10,6 +10,7 @@ import { stripDuplicateClassLogos } from '../utils/adviser/logoStorage';
 import { autoSaver } from '../utils/autoSave';
 import { finalizeQuarterOnClass, reopenQuarterOnClass } from '../utils/adviser/quarterFinalization';
 import { renameSubjectOnClass, deleteSubjectOnClass } from '../utils/adviser/subjectIdentity';
+import { resolveLanguageComponentKey } from '../utils/adviserUtils';
 import type { StorageLoadIssue } from '../utils/dataIntegrity';
 import { globalToast } from './ToastContext';
 
@@ -1573,14 +1574,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           let matchedKey: string | null = null;
 
           if (componentSubjectName) {
-            if (updatedRaw[componentSubjectName] !== undefined) {
-              matchedKey = componentSubjectName;
-            } else {
-              const normalized = componentSubjectName.replace('/', ' & ');
-              const slashed = componentSubjectName.replace(' & ', '/');
-              if (updatedRaw[normalized] !== undefined) matchedKey = normalized;
-              else if (updatedRaw[slashed] !== undefined) matchedKey = slashed;
-            }
+            matchedKey = resolveLanguageComponentKey(updatedRaw, componentSubjectName);
           }
 
           if (matchedKey) {
@@ -1593,14 +1587,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               [lrn]: newGrade
             };
 
-            // Recompute composite final grade for this student
-            const keys = Object.keys(updatedRaw);
+            // Recompute composite final grade for this student, covering only
+            // the group's configured components even if keys were suffixed.
+            const group = cls.languageGroups.find(lg => lg.label === g.subjectName);
+            const componentKeys = group
+              ? group.subjects
+                  .map(name => resolveLanguageComponentKey(updatedRaw, name))
+                  .filter((key): key is string => key !== null)
+              : [];
+            const keys = componentKeys.length > 0 ? componentKeys : Object.keys(updatedRaw);
             const compGrades = keys
               .map(k => updatedRaw[k]?.[lrn])
               .filter((v): v is number => v !== undefined && v !== null);
 
             const newCompAvg = compGrades.length > 0
-              ? Math.round((compGrades.reduce((a, b) => a + b, 0) / compGrades.length) * 100) / 100
+              ? Math.round(compGrades.reduce((a, b) => a + b, 0) / compGrades.length)
               : newGrade;
 
             return {

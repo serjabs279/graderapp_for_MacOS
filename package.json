@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test src/utils/__tests__/adviser.test.ts src/utils/__tests__/archiveValidation.test.ts src/utils/__tests__/dataIntegrity.test.ts src/utils/__tests__/grading.test.ts src/utils/__tests__/logoStorage.test.ts src/utils/__tests__/mixedTrackAverages.test.ts src/utils/__tests__/quarterFinalization.test.ts src/utils/__tests__/rosterExport.test.ts src/utils/__tests__/safeStorage.test.ts src/utils/__tests__/subjectIdentity.test.ts src/utils/__tests__/subjectQuarterNaming.test.ts src/utils/__tests__/tsekScoresImport.test.ts",
+    "test": "node --import tsx --test src/utils/__tests__/adviser.test.ts src/utils/__tests__/archiveValidation.test.ts src/utils/__tests__/dataIntegrity.test.ts src/utils/__tests__/grading.test.ts src/utils/__tests__/languageComponents.test.ts src/utils/__tests__/logoStorage.test.ts src/utils/__tests__/mixedTrackAverages.test.ts src/utils/__tests__/quarterFinalization.test.ts src/utils/__tests__/rosterExport.test.ts src/utils/__tests__/safeStorage.test.ts src/utils/__tests__/subjectIdentity.test.ts src/utils/__tests__/subjectQuarterNaming.test.ts src/utils/__tests__/tsekScoresImport.test.ts",
     "tauri": "tauri",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",

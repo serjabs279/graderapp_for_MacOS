@@ -56,8 +56,10 @@ export async function exportAdviserSubjectRecordPDF(
     yPos += 10;
 
     // --- Table Data ---
+    const components = adviserClass.languageGroups.find(lg => lg.label === subjectData.subjectName)?.subjects ?? [];
+    const componentLabels = [components[0] ?? 'English', components[1] ?? 'Filipino'];
     const head = subjectData.isLanguageGroup 
-      ? [['No.', 'LRN', 'Student Name', 'English', 'Filipino', 'Languages', 'Remarks']]
+      ? [['No.', 'LRN', 'Student Name', componentLabels[0], componentLabels[1], subjectData.subjectName, 'Remarks']]
       : [['No.', 'LRN', 'Student Name', 'Quarter Grade', 'Remarks']];
 
     const body = students.map((s, i) => {
@@ -112,7 +114,9 @@ export async function exportAdviserSubjectRecordExcel(
 
     // Table Headers
     if (subjectData.isLanguageGroup) {
-      data.push(['No.', 'LRN', 'Student Name', 'English', 'Filipino', 'Languages', 'Remarks']);
+      const components = adviserClass.languageGroups.find(lg => lg.label === subjectData.subjectName)?.subjects ?? [];
+      const componentLabels = [components[0] ?? 'English', components[1] ?? 'Filipino'];
+      data.push(['No.', 'LRN', 'Student Name', componentLabels[0], componentLabels[1], subjectData.subjectName, 'Remarks']);
     } else {
       data.push(['No.', 'LRN', 'Student Name', 'Quarter Grade', 'Remarks']);
     }

@@ -277,7 +277,7 @@ export default function SF9PreviewModal({
                                     const compComplete = compGrades.every((g) => g !== null && !isNaN(g));
                                     const compTotal = compGrades.reduce((sum: number, g) => sum + (g ?? 0), 0);
                                     const cFinal = compComplete
-                                      ? Math.round((compTotal / 4) * 100) / 100
+                                      ? Math.round(compTotal / 4)
                                       : null;
                                     const cRemarks = cFinal === null
                                       ? (compGrades.some((g) => g !== null && !isNaN(g)) ? 'Incomplete' : '')

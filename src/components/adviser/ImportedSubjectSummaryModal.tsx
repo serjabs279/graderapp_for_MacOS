@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { useToast } from '../../context/ToastContext';
 import { AdviserClass, ImportedSubjectGrades } from '../../types';
 import { exportAdviserSubjectRecordPDF, exportAdviserSubjectRecordExcel } from '../../utils/adviser/adviserExports';
+import { resolveLanguageComponentKey, readLanguageRawGrade } from '../../utils/adviserUtils';
 import { X, Lock, Unlock, Printer, FileText, FileSpreadsheet, AlertCircle, Save, Check } from 'lucide-react';
 import { globalToast } from '../../context/ToastContext';
 
@@ -22,15 +23,25 @@ export default function ImportedSubjectSummaryModal({ adviserClass, subjectData,
   
   const reasonOptions = ['Late enrollee', 'Teacher omitted learner', 'Approved correction', 'Other'];
 
+  // Component columns follow the configured group (e.g. English / Filipino) and
+  // resolve raw keys the way the import validated them, so a file named
+  // "Filipino 11" still lands in the Filipino column for later quarters.
+  const groupComponents = adviserClass.languageGroups.find(lg => lg.label === subjectData.subjectName)?.subjects
+    ?? Object.keys(subjectData.languageRawGrades ?? {});
+  const componentLabels = [groupComponents[0] ?? 'English', groupComponents[1] ?? 'Filipino'];
+
+  // Composite language/MAPEH grades are reported as whole numbers.
+  const toWhole = (v: number | null | undefined) => (v === null || v === undefined ? null : Math.round(v));
+
   const students = adviserClass.students.map(s => {
-    let grade = subjectData.grades[s.lrn] ?? null;
-    let eng = null, fil = null;
-    if (subjectData.isLanguageGroup && subjectData.languageRawGrades) {
-      const keys = Object.keys(subjectData.languageRawGrades);
-      eng = subjectData.languageRawGrades[keys[0]]?.[s.lrn] ?? null;
-      fil = subjectData.languageRawGrades[keys[1]]?.[s.lrn] ?? null;
-    }
-    return { lrn: s.lrn, name: s.name, grade, eng, fil };
+    const stored = subjectData.grades[s.lrn] ?? null;
+    const grade = subjectData.isLanguageGroup ? toWhole(stored) : stored;
+    const raw = subjectData.languageRawGrades;
+    const componentGrades = groupComponents.map(component => {
+      const key = resolveLanguageComponentKey(raw, component);
+      return key ? toWhole(readLanguageRawGrade(raw?.[key], s.lrn)) : null;
+    });
+    return { lrn: s.lrn, name: s.name, grade, eng: componentGrades[0] ?? null, fil: componentGrades[1] ?? null };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
   const handleLockToggle = () => {
@@ -139,9 +150,9 @@ export default function ImportedSubjectSummaryModal({ adviserClass, subjectData,
                 
                 {subjectData.isLanguageGroup ? (
                   <>
-                    <th className="px-6 py-3 font-medium text-slate-500 text-center w-24">English</th>
-                    <th className="px-6 py-3 font-medium text-slate-500 text-center w-24">Filipino</th>
-                    <th className="px-6 py-3 font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 text-center w-24 border-x border-amber-100 dark:border-amber-900/50">Languages</th>
+                    <th className="px-6 py-3 font-medium text-slate-500 text-center w-24">{componentLabels[0]}</th>
+                    <th className="px-6 py-3 font-medium text-slate-500 text-center w-24">{componentLabels[1]}</th>
+                    <th className="px-6 py-3 font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 text-center w-24 border-x border-amber-100 dark:border-amber-900/50">{subjectData.subjectName}</th>
                   </>
                 ) : (
                   <th className="px-6 py-3 font-medium text-slate-500 text-center w-32">Quarter Grade</th>

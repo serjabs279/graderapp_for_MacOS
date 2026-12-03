@@ -511,7 +511,8 @@ export default function GradeImportPanel({ adviserClass }: Props) {
         const g2 = parsedTwo.grades[lrn] || 0;
         if (g1 > 0 || g2 > 0) {
           const divisor = (g1 > 0 && g2 > 0) ? 2 : 1;
-          finalGrades[lrn] = Math.round(((g1 + g2) / divisor) * 100) / 100;
+          // Composite language/MAPEH grades are whole numbers.
+          finalGrades[lrn] = Math.round((g1 + g2) / divisor);
         }
       });
 
